@@ -1,3 +1,11 @@
+> **Port to Ravi and Lua 5.5 (branch `ravi-distro`), work in progress.**
+> `lib/THC` is the CUDA tensor library of PyTorch v0.4.0 (`aten/src/THC`), so that it matches the `TH`
+> of [ravi-torch7](https://github.com/dibyendumajumdar/ravi-torch7). The heap tracking that lets Lua's
+> garbage collector free GPU memory, which PyTorch removed, is kept. The build uses CMake's own CUDA
+> support (CMake 3.18 or later) and needs the NVIDIA CUDA toolkit; MAGMA is optional.
+> **Status: not compiled and not run on a GPU yet.** The plan and progress are in Suravi's
+> `Documentation/torch7-modernisation.md`, phase 8.
+
 cutorch
 =======
 ** [NOTE on API changes and versioning](#api-changes-and-versioning) **

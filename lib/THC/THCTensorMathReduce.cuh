@@ -6,6 +6,7 @@
 #include "THCNumerics.cuh"
 #include "THCReduce.cuh"
 #include "THCReduceAll.cuh"
+#include "THCTensorCopy.h"
 #include "THCThrustAllocator.cuh"
 #include <thrust/functional.h>
 #include <thrust/device_ptr.h>
@@ -133,9 +134,9 @@ template<typename Real>
 __global__ void THCTensor_kernel_renorm(Real *data, const Real value, const ptrdiff_t size, const Real maxnorm)
 {
   __shared__ Real buffer[32];
-  long tx = threadIdx.x;
-  long bx = blockIdx.x;
-  long step = blockDim.x;
+  int64_t tx = threadIdx.x;
+  int64_t bx = blockIdx.x;
+  int64_t step = blockDim.x;
   Real *row = data + size*bx;
 
   buffer[tx] = ScalarConvert<int, Real>::to(0);
@@ -305,37 +306,44 @@ __forceinline__ __device__ Real THCTensor_computeVar(Real sum, Real sum2, unsign
  * outer dimensions, which contains several "inner rows").
  * Each thread processes a single inner row at a time.
  */
-template<typename Real, bool flag, bool apply_sqrt>
+template<typename Real, typename Accreal, bool flag, bool apply_sqrt>
 __global__ void THCTensor_kernel_varOuterDim(Real *tgt, Real *src_, unsigned num_orows, unsigned num_irows, unsigned row_size)
 {
   for (unsigned orow = blockIdx.x; orow < num_orows; orow += gridDim.x) {
     for (unsigned irow = blockIdx.y * blockDim.x + threadIdx.x; irow < num_irows; irow += gridDim.y * blockDim.x) {
       Real *src = src_ + orow * row_size * num_irows + irow;
-      Real sum = ScalarConvert<int, Real>::to(0), sum2 = ScalarConvert<int, Real>::to(0);
+      Accreal mean = ScalarConvert<int, Accreal>::to(0);
+      Accreal m2 = ScalarConvert<int, Accreal>::to(0);
 
       for (unsigned col = 0; col < row_size; ++col) {
-        Real val = *src;
-        sum = THCNumerics<Real>::add(sum, val);
-        sum2 = THCNumerics<Real>::add(
-          sum2,
-          THCNumerics<Real>::mul(val, val)
-        );
-
+        Accreal val = ScalarConvert<Real, Accreal>::to(*src);
+        Accreal delta = THCNumerics<Accreal>::sub(val, mean);
+        mean = THCNumerics<Accreal>::add(mean,
+            THCNumerics<Accreal>::div(delta, ScalarConvert<int, Accreal>::to(col + 1)));
+        Accreal delta2 = THCNumerics<Accreal>::sub(val, mean);
+        m2 = THCNumerics<Accreal>::add(m2,
+            THCNumerics<Accreal>::mul(delta, delta2));
         src += num_irows;
       }
-
-      tgt[orow * num_irows + irow] = THCTensor_computeVar<Real, flag, apply_sqrt>(sum, sum2, row_size);
+      
+      if (flag) {
+        m2 = THCNumerics<Accreal>::div(m2, ScalarConvert<int, Accreal>::to(row_size));
+      } else {
+        m2 = THCNumerics<Accreal>::div(m2, ScalarConvert<int, Accreal>::to(row_size - 1));
+      }
+      tgt[orow * num_irows + irow] = ScalarConvert<Accreal, Real>::to(
+          apply_sqrt ? THCNumerics<Accreal>::sqrt(m2) : m2);
     }
   }
 }
 
-template<typename TensorTypeK, typename Real, bool apply_sqrt>
-__host__ void THCTensor_varOuterDim(THCState *state, TensorTypeK *tgt, TensorTypeK *src, long dimension, int flag)
+template<typename TensorTypeK, typename Real, typename Accreal, bool apply_sqrt>
+__host__ void THCTensor_varOuterDim(THCState *state, TensorTypeK *tgt, TensorTypeK *src, int64_t dimension, int flag)
 {
   unsigned ndim = TensorUtils<TensorTypeK>::getDims(state, src);
   // Treat all outer dimensions (i.e. dim < dimension) as one.
   unsigned num_orows = 1;
-  for (long dim = 0; dim < dimension; dim++) {
+  for (int64_t dim = 0; dim < dimension; dim++) {
     num_orows *= TensorUtils<TensorTypeK>::getSize(state, src, dim);
   }
   unsigned row_size = TensorUtils<TensorTypeK>::getSize(state, src, dimension);
@@ -350,10 +358,10 @@ __host__ void THCTensor_varOuterDim(THCState *state, TensorTypeK *tgt, TensorTyp
   dim3 grid(min(maxGridDim, num_orows), min(maxGridDim, THCCeilDiv(num_irows, threads.x)));
 
   if (flag) {
-    THCTensor_kernel_varOuterDim<Real, true, apply_sqrt><<<grid, threads, 0, THCState_getCurrentStream(state)>>>(
+    THCTensor_kernel_varOuterDim<Real, Accreal, true, apply_sqrt><<<grid, threads, 0, THCState_getCurrentStream(state)>>>(
         TensorUtils<TensorTypeK>::getData(state, tgt), TensorUtils<TensorTypeK>::getData(state, src), num_orows, num_irows, row_size);
   } else {
-    THCTensor_kernel_varOuterDim<Real, false, apply_sqrt><<<grid, threads, 0, THCState_getCurrentStream(state)>>>(
+    THCTensor_kernel_varOuterDim<Real, Accreal, false, apply_sqrt><<<grid, threads, 0, THCState_getCurrentStream(state)>>>(
         TensorUtils<TensorTypeK>::getData(state, tgt), TensorUtils<TensorTypeK>::getData(state, src), num_orows, num_irows, row_size);
   }
   cudaError errcode = cudaGetLastError();
@@ -373,50 +381,112 @@ __host__ void THCTensor_varOuterDim(THCState *state, TensorTypeK *tgt, TensorTyp
  * considered as having 'num_rows' rows of size 'row_size'.
  * Each thread block processes one or more sets of contiguous rows (processing multiple rows
  * per thread block is quicker than processing a single row, especially for short rows).
+ *
+ * Uses Welford's algorithm for numeric stability. Divides the dataset into parallel groups
+ * and computes the M2 and mean for each group. (M2 is \sum (x - \bar{x})^2)
+ * For example, if the data is split into two groups x and y, the overall M2 can
+ * be computed by:
+ *
+ *    overall_M2 = M2x + nx * (mean(x) - overall_mean)^2
+ *               + M2y + ny * (mean(x) - overall_mean)^2
+ *
+ * This implementation assumes that each block has been launched with 16 x 32 threads.
  */
-template<typename Real, bool flag, bool apply_sqrt>
+template<typename Real, typename Accreal, bool flag, bool apply_sqrt>
 __global__ void THCTensor_kernel_varInnermostDim(Real *tgt, Real *src_, unsigned num_rows, unsigned row_size)
 {
-  __shared__ Real ssum[32][16];
-  __shared__ Real ssum2[32][16];
-
+  /*
+   * Each block computes the var/std of blockDim.y (32) rows at once.
+   * One can visualize the computation as a 16 (x) by 32 (y) grid.
+   * - Each of the 32 rows of the block is responsible for the computation
+   *   of one input row. 
+   * - Each row has 16 columns; the variance computation of one input row is 
+   *   split between 16 threads.
+   * - Each of those 16 threads handles the accumulation of 1/16 of the input
+   *   row's data.
+   */
   for (unsigned block_row = blockIdx.x * blockDim.y; block_row < num_rows; block_row += blockDim.y * gridDim.x) {
     unsigned row = block_row + threadIdx.y;
-    Real sum = ScalarConvert<int, Real>::to(0), sum2 = ScalarConvert<int, Real>::to(0);
+
+    /*
+     * Compute local mean, local M2 via Welford's algorithm for this thread.
+     */
+    Accreal acc_zero = ScalarConvert<int, Accreal>::to(0);
+    Accreal local_mean = acc_zero;
+    Accreal local_M2 = acc_zero;
+    unsigned count = 0;
+
     if (row < num_rows) {
       Real *src = src_ + row * row_size;
-      // Sequential reduction within a thread.
+
       for (unsigned col = threadIdx.x; col < row_size; col += blockDim.x) {
-        Real val = src[col];
-        sum = THCNumerics<Real>::add(sum, val);
-        sum2 = THCNumerics<Real>::add(sum2, THCNumerics<Real>::mul(val, val));
+        ++count;
+        Accreal val = ScalarConvert<Real, Accreal>::to(src[col]);
+        Accreal delta = THCNumerics<Accreal>::sub(val, local_mean);
+        local_mean = THCNumerics<Accreal>::add(
+            local_mean,
+            THCNumerics<Accreal>::div(delta, ScalarConvert<int, Accreal>::to(count)));
+        Accreal delta2 = THCNumerics<Accreal>::sub(val, local_mean);
+        local_M2 = THCNumerics<Accreal>::add(
+            local_M2,
+            THCNumerics<Accreal>::mul(delta, delta2));
       }
     }
-    ssum[threadIdx.y][threadIdx.x] = sum;
-    ssum2[threadIdx.y][threadIdx.x] = sum2;
-    __syncthreads();
 
-    // Reduce intermediate values to single value.
-    for (unsigned s = 8; s > 1; s >>= 1) {
-      if (row < num_rows && threadIdx.x < s) {
-        ssum[threadIdx.y][threadIdx.x] =
-          THCNumerics<Real>::add(ssum[threadIdx.y][threadIdx.x], ssum[threadIdx.y][threadIdx.x + s]);
-        ssum2[threadIdx.y][threadIdx.x] =
-          THCNumerics<Real>::add(ssum2[threadIdx.y][threadIdx.x], ssum2[threadIdx.y][threadIdx.x + s]);
-      }
-      __syncthreads();
+    Accreal local_sum =
+        THCNumerics<Accreal>::mul(local_mean, ScalarConvert<int, Accreal>::to(count));
+
+    /*
+     * We are reducing across each row of 16 threads to find the true sum of the
+     * entire input row. The warp shfl xor loop ultimately gives each thread the 
+     * true sum.
+     */
+    for (unsigned lane_mask = 8; lane_mask > 0; lane_mask >>= 1) {
+      local_sum = THCNumerics<Accreal>::add(local_sum, 
+          WARP_SHFL_XOR((row < num_rows) ? local_sum : acc_zero, lane_mask, 16));
+    }
+    Accreal true_mean = THCNumerics<Accreal>::div(local_sum, 
+        ScalarConvert<int, Accreal>::to(row_size));
+
+    /*
+     * Adjust each local_M2 according to the following:
+     *   adjusted_M2 = local_M2 + mean_diff * mean_diff * count
+     * The sum of these adjusted M2s is equal to the overall M2.
+     */
+    Accreal adjusted_M2 = acc_zero;
+    if (row < num_rows) {
+      Accreal mean_diff = THCNumerics<Accreal>::sub(true_mean, local_mean);
+      adjusted_M2 = THCNumerics<Accreal>::add(
+          local_M2,
+          THCNumerics<Accreal>::mul(
+              THCNumerics<Accreal>::mul(mean_diff, mean_diff),
+              ScalarConvert<int, Accreal>::to(count)));
+    }
+
+    /*
+     * Sums the adjusted M2s. The thread with threadIdx.x == 0 has
+     * the total sum, which is equal to the M2 for the entire input row.
+     */
+    for (unsigned s = 8; s >= 1; s >>= 1) {
+      adjusted_M2 = THCNumerics<Accreal>::add(adjusted_M2, 
+          WARP_SHFL_DOWN((row < num_rows) ? adjusted_M2 : acc_zero, s, 16));
     }
 
     if (row < num_rows && threadIdx.x == 0) {
-      sum = THCNumerics<Real>::add(ssum[threadIdx.y][0], ssum[threadIdx.y][1]);
-      sum2 = THCNumerics<Real>::add(ssum2[threadIdx.y][0], ssum2[threadIdx.y][1]);
-      tgt[row] = THCTensor_computeVar<Real, flag, apply_sqrt>(sum, sum2, row_size);
+      Accreal M2 = adjusted_M2;
+      Accreal variance;
+      if (flag) {
+        variance = THCNumerics<Accreal>::div(M2, ScalarConvert<int, Accreal>::to(row_size));
+      } else {
+        variance = THCNumerics<Accreal>::div(M2, ScalarConvert<int, Accreal>::to(row_size - 1));
+      }
+      tgt[row] = ScalarConvert<Accreal, Real>::to(
+          apply_sqrt ? THCNumerics<Accreal>::sqrt(variance) : variance);
     }
-    __syncthreads();
   }
 }
 
-template<typename TensorTypeK, typename Real, bool apply_sqrt>
+template<typename TensorTypeK, typename Real, typename Accreal, bool apply_sqrt>
 __host__ void THCTensor_varInnermostDim(THCState *state, TensorTypeK *tgt, TensorTypeK *src, int flag)
 {
   unsigned ndim = TensorUtils<TensorTypeK>::getDims(state, src);
@@ -432,10 +502,10 @@ __host__ void THCTensor_varInnermostDim(THCState *state, TensorTypeK *tgt, Tenso
   dim3 grid(min(1024, THCCeilDiv(num_rows, threads.y)));
 
   if (flag) {
-    THCTensor_kernel_varInnermostDim<Real, true, apply_sqrt><<<grid, threads, 0, THCState_getCurrentStream(state)>>>(
+    THCTensor_kernel_varInnermostDim<Real, Accreal, true, apply_sqrt><<<grid, threads, 0, THCState_getCurrentStream(state)>>>(
         TensorUtils<TensorTypeK>::getData(state, tgt), TensorUtils<TensorTypeK>::getData(state, src), num_rows, row_size);
   } else {
-    THCTensor_kernel_varInnermostDim<Real, false, apply_sqrt><<<grid, threads, 0, THCState_getCurrentStream(state)>>>(
+    THCTensor_kernel_varInnermostDim<Real, Accreal, false, apply_sqrt><<<grid, threads, 0, THCState_getCurrentStream(state)>>>(
         TensorUtils<TensorTypeK>::getData(state, tgt), TensorUtils<TensorTypeK>::getData(state, src), num_rows, row_size);
   }
   cudaError errcode = cudaGetLastError();
@@ -488,14 +558,14 @@ THC_transformReduceOuterDimIndex(THCState *state,
                                  TensorTypeK *tgt1,
                                  TensorTypeIndex *tgt2,
                                  TensorTypeK *src,
-                                 long rdim,
+                                 int64_t rdim,
                                  const thrust::pair<
                                  typename TensorUtils<TensorTypeK>::DataType,
                                  typename TensorUtils<TensorTypeIndex>::DataType>& init,
                                  BinaryFunction binary_op) {
   unsigned ndim = TensorUtils<TensorTypeK>::getDims(state, src);
   unsigned num_orows = 1;
-  for (long dim = 0; dim < rdim; dim++) {
+  for (int64_t dim = 0; dim < rdim; dim++) {
     num_orows *= TensorUtils<TensorTypeK>::getSize(state, src, dim);
   }
   unsigned row_size = TensorUtils<TensorTypeK>::getSize(state, src, rdim);
@@ -624,7 +694,7 @@ THC_reduceDimIndex(THCState *state,
                    TensorTypeK *tgt1_,
                    TensorTypeIndex *tgt2_,
                    TensorTypeK *src,
-                   long dimension,
+                   int64_t dimension,
                    int keepdim,
                    const thrust::pair<
                    typename TensorUtils<TensorTypeK>::DataType,
@@ -634,6 +704,15 @@ THC_reduceDimIndex(THCState *state,
   THArgCheck(dimension >= 0 &&
              dimension < TensorUtils<TensorTypeK>::getDims(state, src),
              3, "dimension out of range");
+
+
+  // Unsqueeze tgt1_/tgt_2 if necessary so that their contiguity traits
+  // are preserved if they are the same size as the correct reduction output.
+  int src_dims = TensorUtils<TensorTypeK>::getDims(state, src);
+  TensorUtils<TensorTypeK>::preserveReduceDimSemantics(
+      state, tgt1_, src_dims, dimension, keepdim);
+  TensorUtils<TensorTypeIndex>::preserveReduceDimSemantics(
+      state, tgt2_, src_dims, dimension, keepdim);
 
   THLongStorage *dim = TensorUtils<TensorTypeK>::newSizeOf(state, src);
   THLongStorage_set(dim, dimension, 1);

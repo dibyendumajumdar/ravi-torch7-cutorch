@@ -2,6 +2,9 @@
 #define THC_GENERIC_FILE "generic/THCTensorMathBlas.cu"
 #else
 
+#define ERROR_ONLY_FP_TYPES(func) \
+  THError("%s for CUDA tensors only supports floating-point types. Try converting the tensors with .float()", func);
+
 THC_API accreal
 THCTensor_(dot)(THCState *state, THCTensor *self, THCTensor *src)
 {
@@ -24,10 +27,11 @@ THCTensor_(dot)(THCState *state, THCTensor *self, THCTensor *src)
                                 THCTensor_(data)(state, self), 1,
                                 THCTensor_(data)(state, src), 1);
 #elif defined(THC_REAL_IS_HALF)
-  accreal result = THCudaBlas_Hdot(state,
+  accreal result = ScalarConvert<half, accreal>::to(
+                   THCudaBlas_Hdot(state,
                                 THCTensor_(nElement)(state, self),
                                 THCTensor_(data)(state, self), 1,
-                                THCTensor_(data)(state, src), 1);
+                                THCTensor_(data)(state, src), 1));
 #endif
 
   THCTensor_(free)(state, src);
@@ -35,7 +39,7 @@ THCTensor_(dot)(THCState *state, THCTensor *self, THCTensor *src)
   return result;
 
 #else
-  THError("unimplemented data type");
+  ERROR_ONLY_FP_TYPES("dot");
   return ScalarConvert<int, accreal>::to(0);
 #endif
 }
@@ -127,7 +131,7 @@ THCTensor_(addmv)(THCState *state, THCTensor *r_, real beta, THCTensor *t, real 
     THCTensor_(free)(state, tAsMatrix);
 #endif
 #else
-  THError("unimplemented data type");
+  ERROR_ONLY_FP_TYPES("addmv");
 #endif
 }
 
@@ -220,7 +224,7 @@ THCTensor_(addr)(THCState *state, THCTensor *r_, real beta, THCTensor *t, real a
   THCTensor_(free)(state, vec1M);
 #endif
 #else
-  THError("unimplemented data type");
+  ERROR_ONLY_FP_TYPES("addr");
 #endif
 }
 
@@ -234,13 +238,23 @@ THCTensor_(addmm)(THCState *state, THCTensor *r_, real beta, THCTensor *t, real 
   THCTensor *r__, *m1_, *m2_;
 
   if( (m1->nDimension != 2) || (m2->nDimension != 2) )
-    THError("matrix and matrix expected");
+    THError("matrices expected, got %dD, %dD tensors", m1->nDimension, m2->nDimension);
 
   if(t->nDimension != 2)
-    THError("size mismatch");
+    THError("matrix expected, got %dD tensor for t", t->nDimension);
 
-  if( (t->size[0] != m1->size[0]) || (t->size[1] != m2->size[1]) || (m1->size[1] != m2->size[0]) )
-    THError("size mismatch");
+  if(m1->size[1] != m2->size[0]) {
+    THCDescBuff bm1 = THCTensor_(sizeDesc)(state, m1);
+    THCDescBuff bm2 = THCTensor_(sizeDesc)(state, m2);
+    THError("size mismatch, m1: %s, m2: %s", bm1.str, bm2.str);
+  }
+
+  if( (t->size[0] != m1->size[0]) || (t->size[1] != m2->size[1]) ) {
+    THCDescBuff bt  = THCTensor_(sizeDesc)(state, t);
+    THCDescBuff bm1 = THCTensor_(sizeDesc)(state, m1);
+    THCDescBuff bm2 = THCTensor_(sizeDesc)(state, m2);
+    THError("size mismatch, t: %s, m1: %s, m2: %s", bt.str, bm1.str, bm2.str);
+  }
 
   if(t != r_)
   {
@@ -374,7 +388,7 @@ THCTensor_(addmm)(THCState *state, THCTensor *r_, real beta, THCTensor *t, real 
     THCTensor_(freeCopyTo)(state, r__, r_);
   }
 #else
-  THError("unimplemented data type");
+  ERROR_ONLY_FP_TYPES("addmm");
 #endif
 }
 
@@ -387,10 +401,10 @@ THCTensor_(addbmm)(THCState *state, THCTensor *result, real beta, THCTensor *t,
   THArgCheck(THCTensor_(nDimension)(state, batch1) == 3, 6, "expected 3D tensor");
   THArgCheck(THCTensor_(nDimension)(state, batch2) == 3, 7, "expected 3D tensor");
 
-  long batchnum = THCTensor_(size)(state, batch1, 0);
-  long m1d1 = THCTensor_(size)(state, batch1, 1);
-  long innerdim = THCTensor_(size)(state, batch1, 2);
-  long m2d2 = THCTensor_(size)(state, batch2, 2);
+  int64_t batchnum = THCTensor_(size)(state, batch1, 0);
+  int64_t m1d1 = THCTensor_(size)(state, batch1, 1);
+  int64_t innerdim = THCTensor_(size)(state, batch1, 2);
+  int64_t m2d2 = THCTensor_(size)(state, batch2, 2);
 
   THArgCheck(batchnum == THCTensor_(size)(state, batch2, 0), 7,
       "equal number of batches expected");
@@ -411,7 +425,7 @@ THCTensor_(addbmm)(THCState *state, THCTensor *result, real beta, THCTensor *t,
 
   THCTensor *slice1 = THCTensor_(new)(state);
   THCTensor *slice2 = THCTensor_(new)(state);
-  for (long i=0; i<batchnum; i++) {
+  for (int64_t i=0; i<batchnum; i++) {
     THCTensor_(select)(state, slice1, batch1, 0, i);
     THCTensor_(select)(state, slice2, batch2, 0, i);
 
@@ -421,15 +435,25 @@ THCTensor_(addbmm)(THCState *state, THCTensor *result, real beta, THCTensor *t,
   THCTensor_(free)(state, slice1);
   THCTensor_(free)(state, slice2);
 #else
-  THError("unimplemented data type");
+  ERROR_ONLY_FP_TYPES("addbmm");
 #endif
 }
 
 __global__ void createBatchGemmBuffer(const real** buffer, real* data,
-                                      long stride, long num_batches) {
-  const long idx = blockIdx.x * blockDim.x + threadIdx.x;
+                                      int64_t stride, int64_t num_batches) {
+  const int64_t idx = blockIdx.x * blockDim.x + threadIdx.x;
   if (idx < num_batches) {
     buffer[idx] = data + idx * stride;
+  }
+}
+
+__global__ void createBatchGemmBuffer3(const real** buffer1, const real ** buffer2, const real ** buffer3, real* data1,
+                                       real * data2, real * data3, int64_t stride1, int64_t stride2, int64_t stride3, int64_t num_batches) {
+  const int64_t idx = blockIdx.x * blockDim.x + threadIdx.x;
+  if (idx < num_batches) {
+    buffer1[idx] = data1 + idx * stride1;
+    buffer2[idx] = data2 + idx * stride2;
+    buffer3[idx] = data3 + idx * stride3;
   }
 }
 
@@ -461,7 +485,7 @@ THCTensor_(baddbmm)(THCState *state, THCTensor *result, real beta, THCTensor *t,
 
   bool transpose_result;
   char transpose_batch1, transpose_batch2;
-  long lda, ldb, ldc;
+  int64_t lda, ldb, ldc;
   THCTensor *result_, *batch1_, *batch2_;
   if (result->stride[1] == 1)
   {
@@ -492,14 +516,14 @@ THCTensor_(baddbmm)(THCState *state, THCTensor *result, real beta, THCTensor *t,
     ldc = result_->stride[2];
   }
 
-  if (batch1->stride[transpose_result ? 2 : 1] == 1 && 
+  if (batch1->stride[transpose_result ? 2 : 1] == 1 &&
    batch1->stride[transpose_result ? 1 : 2] != 0)
   {
     transpose_batch1 = 'n';
     batch1_ = batch1;
     lda = batch1_->stride[transpose_result ? 1 : 2];
   }
-  else if (batch1->stride[transpose_result ? 1 : 2] == 1 && 
+  else if (batch1->stride[transpose_result ? 1 : 2] == 1 &&
    batch1->stride[transpose_result ? 2 : 1] != 0)
   {
     transpose_batch1 = 't';
@@ -509,11 +533,16 @@ THCTensor_(baddbmm)(THCState *state, THCTensor *result, real beta, THCTensor *t,
   else
   {
     transpose_batch1 = transpose_result ? 'n' : 't';
-    batch1_ = THCTensor_(newContiguous)(state, batch1);
+    // batch1_ is later freed if batch1_ != batch1
+    if (THCTensor_(isContiguous)(state, batch1)) {
+      batch1_ = batch1;
+    } else {
+      batch1_ = THCTensor_(newContiguous)(state, batch1);
+    }
     lda = batch1_->stride[1];
   }
 
-  if (batch2->stride[transpose_result ? 2 : 1] == 1 && 
+  if (batch2->stride[transpose_result ? 2 : 1] == 1 &&
    batch2->stride[transpose_result ? 1 : 2] != 0)
   {
     transpose_batch2 = 'n';
@@ -530,14 +559,19 @@ THCTensor_(baddbmm)(THCState *state, THCTensor *result, real beta, THCTensor *t,
   else
   {
     transpose_batch2 = transpose_result ? 'n' : 't';
-    batch2_ = THCTensor_(newContiguous)(state, batch2);
+    // batch2_ is later freed if batch2_ != batch2
+    if (THCTensor_(isContiguous)(state, batch2)) {
+      batch2_ = batch2;
+    } else {
+      batch2_ = THCTensor_(newContiguous)(state, batch2);
+    }
     ldb = batch2_->stride[1];
   }
-  long num_batches = result_->size[0];
+  int64_t num_batches = result_->size[0];
 
 #if defined(THC_REAL_IS_FLOAT) || defined(THC_REAL_IS_DOUBLE)
   // Compute pointers to matrices in each batch.
-#if CUDA_VERSION < 8000  
+#if CUDA_VERSION < 8000
   size_t matrices_size = num_batches * sizeof(real*);
 
 //   Copy pointers to device.
@@ -547,18 +581,14 @@ THCTensor_(baddbmm)(THCState *state, THCTensor *result, real beta, THCTensor *t,
   THCudaCheck(THCudaMalloc(state, (void**)&d_matrices2, matrices_size));
   THCudaCheck(THCudaMalloc(state, (void**)&d_result_matrices, matrices_size));
 
-  const long block = 512;
-  const long grid = (num_batches + block - 1) / block;
+  const int64_t block = 512;
+  const int64_t grid = (num_batches + block - 1) / block;
 
-  createBatchGemmBuffer<<<grid, block, 0, THCState_getCurrentStream(state)>>>(
-    d_matrices1, THCTensor_(data)(state, batch1_), batch1_->stride[0],
-    num_batches);
-  createBatchGemmBuffer<<<grid, block, 0, THCState_getCurrentStream(state)>>>(
-    d_matrices2, THCTensor_(data)(state, batch2_), batch2_->stride[0],
-    num_batches);
-  createBatchGemmBuffer<<<grid, block, 0, THCState_getCurrentStream(state)>>>(
-    (const real**)d_result_matrices, THCTensor_(data)(state,result_),
-    result_->stride[0], num_batches);
+  createBatchGemmBuffer3<<<grid, block, 0, THCState_getCurrentStream(state)>>>(
+    d_matrices1, d_matrices2, (const real**)d_result_matrices, THCTensor_(data)(state, batch1_),
+    THCTensor_(data)(state, batch2_), THCTensor_(data)(state, result_),
+    batch1_->stride[0], batch2_->stride[0], result_->stride[0], num_batches);
+
 #ifdef THC_REAL_IS_FLOAT
   THCudaBlas_SgemmBatched(
       state,
@@ -587,12 +617,12 @@ THCTensor_(baddbmm)(THCState *state, THCTensor *result, real beta, THCTensor *t,
       beta,
       d_result_matrices, ldc,
       num_batches);
-#endif
+#endif //THC_REAL
 
   THCudaFree(state, d_matrices1);
   THCudaFree(state, d_matrices2);
   THCudaFree(state, d_result_matrices);
-  
+
 #else
 #ifdef THC_REAL_IS_FLOAT
   THCudaBlas_SgemmStridedBatched(
@@ -606,7 +636,7 @@ THCTensor_(baddbmm)(THCState *state, THCTensor *result, real beta, THCTensor *t,
       THCTensor_(data)(state, batch1_), lda, batch1_->stride[0],
       THCTensor_(data)(state, batch2_), ldb, batch2_->stride[0],
       beta,
-      THCTensor_(data)(state, result_), ldc, result_->stride[0],      
+      THCTensor_(data)(state, result_), ldc, result_->stride[0],
       num_batches);
 #elif defined(THC_REAL_IS_DOUBLE)
   THCudaBlas_DgemmStridedBatched(
@@ -620,14 +650,16 @@ THCTensor_(baddbmm)(THCState *state, THCTensor *result, real beta, THCTensor *t,
       THCTensor_(data)(state, batch1_), lda, batch1_->stride[0],
       THCTensor_(data)(state, batch2_), ldb, batch2_->stride[0],
       beta,
-      THCTensor_(data)(state, result_), ldc, result_->stride[0],      
+      THCTensor_(data)(state, result_), ldc, result_->stride[0],
       num_batches);
-#endif
-#endif
+#endif //THC_REAL
+#endif //CUDA_VERSION
 
 #elif defined(THC_REAL_IS_HALF)
+
+#if CUDA_VERSION < 9010
   // Currently no HgemmBatched in Cublas
-  for (long i = 0; i < num_batches; ++i) {
+  for (int64_t i = 0; i < num_batches; ++i) {
     THCudaBlas_Hgemm(
         state,
         transpose_batch1,
@@ -641,8 +673,42 @@ THCTensor_(baddbmm)(THCState *state, THCTensor *result, real beta, THCTensor *t,
         beta,
         THCTensor_(data)(state, result_) + i * result_->stride[0], ldc);
   }
-#endif
+#else
+  cudaDeviceProp* prop = THCState_getCurrentDeviceProperties(state);
+  if (prop->major >= 5){
 
+  THCudaBlas_HgemmStridedBatched(
+      state,
+      transpose_batch1,
+      transpose_batch2,
+      result_->size[transpose_result ? 2 : 1],
+      result_->size[transpose_result ? 1 : 2],
+      batch1_->size[transpose_result ? 1 : 2],
+      alpha,
+      THCTensor_(data)(state, batch1_), lda, batch1_->stride[0],
+      THCTensor_(data)(state, batch2_), ldb, batch2_->stride[0],
+      beta,
+      THCTensor_(data)(state, result_), ldc, result_->stride[0],
+      num_batches);
+   } else {
+      for (int64_t i = 0; i < num_batches; ++i) {
+        THCudaBlas_Hgemm(
+        state,
+        transpose_batch1,
+        transpose_batch2,
+        result_->size[transpose_result ? 2 : 1],
+        result_->size[transpose_result ? 1 : 2],
+        batch1_->size[transpose_result ? 1 : 2],
+        alpha,
+        THCTensor_(data)(state, batch1_) + i * batch1_->stride[0], lda,
+        THCTensor_(data)(state, batch2_) + i * batch2_->stride[0], ldb,
+        beta,
+        THCTensor_(data)(state, result_) + i * result_->stride[0], ldc);
+      }
+   }
+
+#endif
+#endif
   if (batch1_ != batch1) {
     THCTensor_(free)(state, batch1_);
   }
@@ -656,7 +722,7 @@ THCTensor_(baddbmm)(THCState *state, THCTensor *result, real beta, THCTensor *t,
   }
 
 #else
-  THError("unimplemented data type");
+  ERROR_ONLY_FP_TYPES("baddbmm");
 #endif
 }
 
@@ -697,14 +763,14 @@ THC_API void THCTensor_(btrifact)(THCState *state, THCTensor *ra_, THCudaIntTens
     lda = ra__->stride[2];
   }
 
-  long num_batches = ra__->size[0];
+  int64_t num_batches = ra__->size[0];
 
   if (!pivot) {
     THCudaIntTensor *t = THCudaIntTensor_new(state);
     THCudaIntTensor_range(state, t, 1, n, 1);
     THCudaIntTensor_unsqueeze1d(state, t, t, 0);
     THCudaIntTensor** ptrs = (THCudaIntTensor**) THAlloc(sizeof(THCudaIntTensor*)*num_batches);
-    for (long i=0; i<num_batches; i++) {
+    for (int64_t i=0; i<num_batches; i++) {
       ptrs[i] = t;
     }
     THCudaIntTensor_catArray(state, rpivots_, ptrs, num_batches, 0);
@@ -724,8 +790,8 @@ THC_API void THCTensor_(btrifact)(THCState *state, THCTensor *ra_, THCudaIntTens
   size_t matrices_size = num_batches * sizeof(real*);
   THCudaCheck(THCudaMalloc(state, (void**)&d_result, matrices_size));
 
-  const long block = 512;
-  const long grid = (num_batches + block - 1) / block;
+  const int64_t block = 512;
+  const int64_t grid = (num_batches + block - 1) / block;
   createBatchGemmBuffer<<<grid, block, 0, THCState_getCurrentStream(state)>>>(
     (const real**)d_result, THCTensor_(data)(state, ra__),
     ra__->stride[0], num_batches);
@@ -747,8 +813,8 @@ THC_API void THCTensor_(btrifact)(THCState *state, THCTensor *ra_, THCudaIntTens
   }
 
   if (free_rinfo_) {
-    real min = THCudaIntTensor_minall(state, rinfo_);
-    real max = THCudaIntTensor_maxall(state, rinfo_);
+    int min = THCudaIntTensor_minall(state, rinfo_);
+    int max = THCudaIntTensor_maxall(state, rinfo_);
     THCudaIntTensor_free(state, rinfo_);
     if (min != 0 || max != 0) {
       THError("failed to factorize some batch elements (min info == %d, max info == %d)",
@@ -757,7 +823,7 @@ THC_API void THCTensor_(btrifact)(THCState *state, THCTensor *ra_, THCudaIntTens
   }
 
 #else
-  THError("unimplemented data type");
+  THError("btrifact for CUDA tensors is only supported for floats and doubles");
 #endif
 }
 
@@ -829,7 +895,7 @@ THC_API void THCTensor_(btrisolve)(THCState *state, THCTensor *rb_, THCTensor *b
     }
   }
 
-  long num_batches = rb_->size[0];
+  int64_t num_batches = rb_->size[0];
   size_t matrices_size = num_batches * sizeof(real*);
 
   // Copy pointers to device.
@@ -838,8 +904,8 @@ THC_API void THCTensor_(btrisolve)(THCState *state, THCTensor *rb_, THCTensor *b
   THCudaCheck(THCudaMalloc(state, (void**)&d_result, matrices_size));
   THCudaCheck(THCudaMalloc(state, (void**)&d_atf, matrices_size));
 
-  const long block = 512;
-  const long grid = (num_batches + block - 1) / block;
+  const int64_t block = 512;
+  const int64_t grid = (num_batches + block - 1) / block;
   createBatchGemmBuffer<<<grid, block, 0, THCState_getCurrentStream(state)>>>(
     (const real**)d_result, THCTensor_(data)(state, rb__),
     rb__->stride[0], num_batches);
@@ -876,7 +942,7 @@ THC_API void THCTensor_(btrisolve)(THCState *state, THCTensor *rb_, THCTensor *b
   }
 
 #else
-  THError("unimplemented data type");
+  THError("btrisolve for CUDA tensors is only supported for floats and doubles");
 #endif
 }
 

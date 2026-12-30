@@ -1,32 +1,34 @@
 #include "THCTensorRandom.h"
+#include "THCGenerator.h"
 
 #include <random>
 #include <curand.h>
 
 
-void initializeGenerator(THCState *state, Generator* gen);
-void createGeneratorState(Generator* gen, unsigned long long seed);
+void initializeGenerator(THCState *state, THCGenerator* gen);
+void createGeneratorState(THCGenerator* gen, uint64_t seed);
 
 
 /* Frees memory allocated during setup. */
-void destroyGenerator(THCState *state, Generator* gen)
+void destroyGenerator(THCState *state, THCGenerator* gen)
 {
-  if (gen->gen_states)
+  std::lock_guard<std::mutex> lock(gen->mutex);
+  if (gen->state.gen_states)
   {
-    THCudaCheck(THCudaFree(state, gen->gen_states));
-    gen->gen_states = NULL;
+    THCudaCheck(THCudaFree(state, gen->state.gen_states));
+    gen->state.gen_states = NULL;
   }
-  if (gen->kernel_params)
+  if (gen->state.kernel_params)
   {
-    THCudaCheck(THCudaFree(state, gen->kernel_params));
-    gen->kernel_params = NULL;
+    THCudaCheck(THCudaFree(state, gen->state.kernel_params));
+    gen->state.kernel_params = NULL;
   }
 }
 
-static unsigned long long createSeed(std::random_device& rd)
+static uint64_t createSeed(std::random_device& rd)
 {
   // limit to 53 bits to ensure unique representation in double
-  unsigned long long seed = (((unsigned long long)rd()) << 32) + rd();
+  uint64_t seed = (((uint64_t)rd()) << 32) + rd();
   return seed & 0x1FFFFFFFFFFFFF;
 }
 
@@ -35,14 +37,16 @@ void THCRandom_init(THCState* state, int devices, int current_device)
 {
   THCRNGState* rng_state = THCState_getRngState(state);
   rng_state->num_devices = devices;
-  rng_state->gen = (Generator*)malloc(rng_state->num_devices * sizeof(Generator));
+  rng_state->gen = (THCGenerator*)malloc(rng_state->num_devices * sizeof(THCGenerator));
   std::random_device rd;
   for (int i = 0; i < rng_state->num_devices; ++i)
   {
-    rng_state->gen[i].initf = 0;
-    rng_state->gen[i].initial_seed = createSeed(rd);
-    rng_state->gen[i].gen_states = NULL;
-    rng_state->gen[i].kernel_params = NULL;
+    new (&rng_state->gen[i].mutex) std::mutex();
+    rng_state->gen[i].state.initf = 0;
+    rng_state->gen[i].state.initial_seed = createSeed(rd);
+    rng_state->gen[i].state.philox_seed_offset = 0;
+    rng_state->gen[i].state.gen_states = NULL;
+    rng_state->gen[i].state.kernel_params = NULL;
   }
 }
 
@@ -60,7 +64,7 @@ void THCRandom_shutdown(THCState* state)
 }
 
 /* Get the generator for the current device, but does not initialize the state */
-static Generator* THCRandom_rawGenerator(THCState* state)
+static THCGenerator* THCRandom_rawGenerator(THCState* state)
 {
   THCRNGState* rng_state = THCState_getRngState(state);
   int device;
@@ -70,51 +74,54 @@ static Generator* THCRandom_rawGenerator(THCState* state)
 }
 
 /* Get the generator for the current device and initializes it if necessary */
-Generator* THCRandom_getGenerator(THCState* state)
+THCGenerator* THCRandom_getGenerator(THCState* state)
 {
-  Generator* gen = THCRandom_rawGenerator(state);
-  if (gen->initf == 0)
+  THCGenerator* gen = THCRandom_rawGenerator(state);
+  std::lock_guard<std::mutex> lock(gen->mutex);
+  if (gen->state.initf == 0)
   {
     initializeGenerator(state, gen);
-    createGeneratorState(gen, gen->initial_seed);
-    gen->initf = 1;
+    createGeneratorState(gen, gen->state.initial_seed);
+    gen->state.initf = 1;
   }
   return gen;
 }
 
 struct curandStateMtgp32* THCRandom_generatorStates(struct THCState* state)
 {
-  return THCRandom_getGenerator(state)->gen_states;
+  THCGenerator* gen = THCRandom_getGenerator(state);
+  return gen->state.gen_states;
 }
 
 /* Random seed */
-unsigned long long THCRandom_seed(THCState* state)
+uint64_t THCRandom_seed(THCState* state)
 {
   std::random_device rd;
-  unsigned long long s = createSeed(rd);
+  uint64_t s = createSeed(rd);
   THCRandom_manualSeed(state, s);
   return s;
 }
 
-unsigned long long THCRandom_seedAll(THCState* state)
+uint64_t THCRandom_seedAll(THCState* state)
 {
   std::random_device rd;
-  unsigned long long s = createSeed(rd);
+  uint64_t s = createSeed(rd);
   THCRandom_manualSeedAll(state, s);
   return s;
 }
 
 /* Manually set the seed */
-void THCRandom_manualSeed(THCState* state, unsigned long long seed)
+void THCRandom_manualSeed(THCState* state, uint64_t seed)
 {
-  Generator* gen = THCRandom_rawGenerator(state);
-  gen->initial_seed = seed;
-  if (gen->initf) {
+  THCGenerator* gen = THCRandom_rawGenerator(state);
+  std::lock_guard<std::mutex> lock(gen->mutex);
+  gen->state.initial_seed = seed;
+  if (gen->state.initf) {
     createGeneratorState(gen, seed);
   }
 }
 
-void THCRandom_manualSeedAll(THCState* state, unsigned long long seed)
+void THCRandom_manualSeedAll(THCState* state, uint64_t seed)
 {
   THCRNGState* rng_state = THCState_getRngState(state);
   int currentDevice;
@@ -127,7 +134,8 @@ void THCRandom_manualSeedAll(THCState* state, unsigned long long seed)
 }
 
 /* Get the initial seed */
-unsigned long long THCRandom_initialSeed(THCState* state)
+uint64_t THCRandom_initialSeed(THCState* state)
 {
-  return THCRandom_getGenerator(state)->initial_seed;
+  THCGenerator* gen = THCRandom_getGenerator(state);
+  return gen->state.initial_seed;
 }

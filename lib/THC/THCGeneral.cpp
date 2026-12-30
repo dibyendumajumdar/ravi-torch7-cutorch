@@ -296,6 +296,12 @@ struct cudaDeviceProp* THCState_getCurrentDeviceProperties(THCState* state)
   return &(state->deviceProperties[curDev]);
 }
 
+struct cudaDeviceProp* THCState_getDeviceProperties(THCState* state, int device)
+{
+  THAssert(device >= 0 && device < state->numDevices);
+  return &(state->deviceProperties[device]);
+}
+
 struct THCRNGState* THCState_getRngState(THCState *state)
 {
   return state->rngState;
@@ -360,11 +366,11 @@ void THCState_reserveStreams(THCState* state, int numStreams, int nonBlocking)
     THCCudaResourcesPerDevice* res = THCState_getDeviceResourcePtr(state, dev);
 
     /* +1 for the default stream as well */
-    THCStream** newStreams = realloc(res->streams, (numStreams + 1) * sizeof(THCStream*));
+    THCStream** newStreams = (THCStream**)realloc(res->streams, (numStreams + 1) * sizeof(THCStream*));
     THAssert(newStreams);
 
     THCState_initializeScratchSpace(state, dev);
-    void** newScratchSpace = realloc(res->devScratchSpacePerStream, (numStreams + 1) * sizeof(void*));
+    void** newScratchSpace = (void**)realloc(res->devScratchSpacePerStream, (numStreams + 1) * sizeof(void*));
     THAssert(newScratchSpace);
 
     /* Allocate new stream resources */
@@ -827,12 +833,6 @@ void __THCusparseCheck(cusparseStatus_t status, const char *file, const int line
   }
 }
 
-static ptrdiff_t heapSize = 0; // not thread-local
-static const ptrdiff_t heapMaxDelta = (ptrdiff_t)1e6;
-static const ptrdiff_t heapMinDelta = (ptrdiff_t)-1e6;
-static const double heapSoftmaxGrowthThresh = 0.8; // grow softmax if >80% max after GC
-static const double heapSoftmaxGrowthFactor = 1.4; // grow softmax by 40%
-
 void THCSetGCHandler(THCState *state, void (*cutorchGCFunction_)(void *data), void *data )
 {
   state->cutorchGCFunction = cutorchGCFunction_;
@@ -907,11 +907,52 @@ cudaError_t THCudaMemGetInfoCached(THCState *state,  size_t* freeBytes, size_t* 
 
   if (allocator->cacheInfo != NULL)
     allocator->cacheInfo(allocator->state, device, &cachedBytes, largestBlock);
-  
+
   /* Adjust resulting free bytes number. largesBlock unused for now */
   *freeBytes += cachedBytes;
   return cudaSuccess;
 }
+
+#undef MIN_GLOBAL_SCRATCH_SPACE_PER_SM_STREAM
+#undef MIN_GLOBAL_SCRATCH_SPACE_PER_DEVICE
+
+#include "THCStorage.c"
+#include "THCAllocator.c"
+
+/* from THCHalf.h */
+
+half THC_float2half(float f)
+{
+#if CUDA_VERSION < 9000
+  half h;
+  TH_float2halfbits(&f, &h.x);
+  return h;
+#else
+  __half_raw h_raw;
+  TH_float2halfbits(&f, &h_raw.x);
+  return half(h_raw);
+#endif
+}
+
+float  THC_half2float(half h)
+{
+  float f;
+#if CUDA_VERSION < 9000
+  TH_halfbits2float(&h.x, &f);
+#else
+  __half_raw h_raw(h);
+  TH_halfbits2float(&h_raw.x, &f);
+#endif
+  return f;
+}
+
+/* Heap tracking, removed in PyTorch v0.4.0 and kept here: Lua needs it so that GPU memory
+   held by tensors that are garbage triggers a collection. */
+static ptrdiff_t heapSize = 0; // not thread-local
+static const ptrdiff_t heapMaxDelta = (ptrdiff_t)1e6;
+static const ptrdiff_t heapMinDelta = (ptrdiff_t)-1e6;
+static const double heapSoftmaxGrowthThresh = 0.8; // grow softmax if >80% max after GC
+static const double heapSoftmaxGrowthFactor = 1.4; // grow softmax by 40%
 
 static ptrdiff_t applyHeapDelta(THCState *state) {
   ptrdiff_t newHeapSize = THAtomicAddPtrdiff(&heapSize, state->heapDelta) + state->heapDelta;
@@ -931,7 +972,7 @@ static void maybeTriggerGC(THCState *state, ptrdiff_t curHeapSize) {
     ptrdiff_t newHeapSize = applyHeapDelta(state);
 
     if (newHeapSize > state->heapSoftmax * heapSoftmaxGrowthThresh) {
-      state->heapSoftmax = (ptrdiff_t)state->heapSoftmax * heapSoftmaxGrowthFactor;
+      state->heapSoftmax = (ptrdiff_t)(state->heapSoftmax * heapSoftmaxGrowthFactor);
     }
   }
 }
@@ -947,26 +988,4 @@ void THCHeapUpdate(THCState *state, ptrdiff_t size) {
   if (size > 0) {
     maybeTriggerGC(state, newHeapSize);
   }
-}
-
-#undef MIN_GLOBAL_SCRATCH_SPACE_PER_SM_STREAM
-#undef MIN_GLOBAL_SCRATCH_SPACE_PER_DEVICE
-
-#include "THCStorage.c"
-#include "THCAllocator.c"
-
-/* from THCHalf.h */
-
-half THC_float2half(float f)
-{
-  half h;
-  TH_float2halfbits(&f, &h.x);
-  return h;
-}
-
-float  THC_half2float(half h)
-{
-  float f;
-  TH_halfbits2float(&h.x, &f);
-  return f;
 }

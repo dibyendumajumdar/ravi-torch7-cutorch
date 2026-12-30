@@ -3,6 +3,7 @@
 
 #include <cuda.h>
 #include <limits.h>
+#include <assert.h>
 #include "THCHalf.h"
 
 /// Class for numeric limits of the particular data type, which
@@ -13,103 +14,129 @@ template <typename T>
 struct THCNumerics {
 };
 
+template <typename scalar_t>
+static inline __host__ __device__ scalar_t powi(scalar_t a, scalar_t b) {
+  assert(THCNumerics<scalar_t>::ge(b, 0));
+  scalar_t result = 1;
+  while (b) {
+    if (b & 1) {
+       result *= a;
+    }
+    b /= 2;
+    a *= a;
+  }
+  return result;
+}
+
 template <>
-struct THCNumerics<unsigned char> {
-  static inline __host__ __device__ unsigned char min() { return 0; }
-  static inline __host__ __device__ unsigned char max() { return UCHAR_MAX; }
+struct THCNumerics<uint8_t> {
+  static inline __host__ __device__ uint8_t min() { return 0; }
+  static inline __host__ __device__ uint8_t max() { return UCHAR_MAX; }
 
-  static inline __host__ __device__ bool lt(unsigned char a, unsigned char b) { return a < b; }
-  static inline __host__ __device__ bool le(unsigned char a, unsigned char b) { return a <= b; }
-  static inline __host__ __device__ bool gt(unsigned char a, unsigned char b) { return a > b; }
-  static inline __host__ __device__ bool ge(unsigned char a, unsigned char b) { return a >= b; }
-  static inline __host__ __device__ bool eq(unsigned char a, unsigned char b) { return a == b; }
-  static inline __host__ __device__ bool ne(unsigned char a, unsigned char b) { return a != b; }
+  static inline __host__ __device__ bool lt(uint8_t a, uint8_t b) { return a < b; }
+  static inline __host__ __device__ bool le(uint8_t a, uint8_t b) { return a <= b; }
+  static inline __host__ __device__ bool gt(uint8_t a, uint8_t b) { return a > b; }
+  static inline __host__ __device__ bool ge(uint8_t a, uint8_t b) { return a >= b; }
+  static inline __host__ __device__ bool eq(uint8_t a, uint8_t b) { return a == b; }
+  static inline __host__ __device__ bool ne(uint8_t a, uint8_t b) { return a != b; }
 
-  static inline __host__ __device__  unsigned char add(unsigned char a, unsigned char b) { return a + b; }
-  static inline __host__ __device__  unsigned char mul(unsigned char a, unsigned char b) { return a * b; }
-  static inline __host__ __device__  unsigned char sub(unsigned char a, unsigned char b) { return a - b; }
-  static inline __host__ __device__  unsigned char div(unsigned char a, unsigned char b) { return a / b; }
-  static inline __host__ __device__  unsigned char abs(unsigned char a) { return abs(a); }
+  static inline __host__ __device__  uint8_t neg(int8_t a) { return -a; }
+  static inline __host__ __device__  uint8_t add(uint8_t a, uint8_t b) { return a + b; }
+  static inline __host__ __device__  uint8_t mul(uint8_t a, uint8_t b) { return a * b; }
+  static inline __host__ __device__  uint8_t sub(uint8_t a, uint8_t b) { return a - b; }
+  static inline __host__ __device__  uint8_t div(uint8_t a, uint8_t b) { return a / b; }
+  static inline __host__ __device__  uint8_t abs(uint8_t a) { return a; }
+  static inline __host__ __device__  uint8_t pow(uint8_t a, uint8_t b) { return powi<uint8_t>(a, b); }
 };
 
 template <>
-struct THCNumerics<char> {
-  static inline __host__ __device__ char min() { return CHAR_MIN; }
-  static inline __host__ __device__ char max() { return CHAR_MAX; }
+struct THCNumerics<int8_t> {
+  static inline __host__ __device__ int8_t min() { return SCHAR_MIN; }
+  static inline __host__ __device__ int8_t max() { return SCHAR_MAX; }
 
-  static inline __host__ __device__ bool lt(char a, char b) { return a < b; }
-  static inline __host__ __device__ bool le(char a, char b) { return a <= b; }
-  static inline __host__ __device__ bool gt(char a, char b) { return a > b; }
-  static inline __host__ __device__ bool ge(char a, char b) { return a >= b; }
-  static inline __host__ __device__ bool eq(char a, char b) { return a == b; }
-  static inline __host__ __device__ bool ne(char a, char b) { return a != b; }
+  static inline __host__ __device__ bool lt(int8_t a, int8_t b) { return a < b; }
+  static inline __host__ __device__ bool le(int8_t a, int8_t b) { return a <= b; }
+  static inline __host__ __device__ bool gt(int8_t a, int8_t b) { return a > b; }
+  static inline __host__ __device__ bool ge(int8_t a, int8_t b) { return a >= b; }
+  static inline __host__ __device__ bool eq(int8_t a, int8_t b) { return a == b; }
+  static inline __host__ __device__ bool ne(int8_t a, int8_t b) { return a != b; }
 
-  static inline __host__ __device__  char neg(char a) { return -a; }
-  static inline __host__ __device__  char add(char a, char b) { return a + b; }
-  static inline __host__ __device__  char mul(char a, char b) { return a * b; }
-  static inline __host__ __device__  char sub(char a, char b) { return a - b; }
-  static inline __host__ __device__  char div(char a, char b) { return a / b; }
-  static inline __host__ __device__  char abs(char a) { return ::abs((int)a); }
+  static inline __host__ __device__  int8_t neg(int8_t a) { return -a; }
+  static inline __host__ __device__  int8_t add(int8_t a, int8_t b) { return a + b; }
+  static inline __host__ __device__  int8_t mul(int8_t a, int8_t b) { return a * b; }
+  static inline __host__ __device__  int8_t sub(int8_t a, int8_t b) { return a - b; }
+  static inline __host__ __device__  int8_t div(int8_t a, int8_t b) { return a / b; }
+  static inline __host__ __device__  int8_t abs(int8_t a) { return ::abs((int)a); }
+  static inline __host__ __device__  int8_t pow(int8_t a, int8_t b) { return powi<int8_t>(a, b); }
 };
 
 template <>
-struct THCNumerics<short> {
-  static inline __host__ __device__ short min() { return SHRT_MIN; }
-  static inline __host__ __device__ short max() { return SHRT_MAX; }
+struct THCNumerics<int16_t> {
+  static inline __host__ __device__ int16_t min() { return SHRT_MIN; }
+  static inline __host__ __device__ int16_t max() { return SHRT_MAX; }
 
-  static inline __host__ __device__ bool lt(short a, short b) { return a < b; }
-  static inline __host__ __device__ bool le(short a, short b) { return a <= b; }
-  static inline __host__ __device__ bool gt(short a, short b) { return a > b; }
-  static inline __host__ __device__ bool ge(short a, short b) { return a >= b; }
-  static inline __host__ __device__ bool eq(short a, short b) { return a == b; }
-  static inline __host__ __device__ bool ne(short a, short b) { return a != b; }
+  static inline __host__ __device__ bool lt(int16_t a, int16_t b) { return a < b; }
+  static inline __host__ __device__ bool le(int16_t a, int16_t b) { return a <= b; }
+  static inline __host__ __device__ bool gt(int16_t a, int16_t b) { return a > b; }
+  static inline __host__ __device__ bool ge(int16_t a, int16_t b) { return a >= b; }
+  static inline __host__ __device__ bool eq(int16_t a, int16_t b) { return a == b; }
+  static inline __host__ __device__ bool ne(int16_t a, int16_t b) { return a != b; }
 
-  static inline __host__ __device__  short neg(short a) { return -a; }
-  static inline __host__ __device__  short add(short a, short b) { return a + b; }
-  static inline __host__ __device__  short mul(short a, short b) { return a * b; }
-  static inline __host__ __device__  short sub(short a, short b) { return a - b; }
-  static inline __host__ __device__  short div(short a, short b) { return a / b; }
-  static inline __host__ __device__  short abs(short a) { return ::abs((int)a); }
+  static inline __host__ __device__  int16_t neg(int16_t a) { return -a; }
+  static inline __host__ __device__  int16_t add(int16_t a, int16_t b) { return a + b; }
+  static inline __host__ __device__  int16_t mul(int16_t a, int16_t b) { return a * b; }
+  static inline __host__ __device__  int16_t sub(int16_t a, int16_t b) { return a - b; }
+  static inline __host__ __device__  int16_t div(int16_t a, int16_t b) { return a / b; }
+  static inline __host__ __device__  int16_t abs(int16_t a) { return ::abs((int)a); }
+  static inline __host__ __device__  int16_t pow(int16_t a, int16_t b) { return powi<int16_t>(a, b); }
 };
 
 template <>
-struct THCNumerics<int> {
-  static inline __host__ __device__ int min() { return INT_MIN; }
-  static inline __host__ __device__ int max() { return INT_MAX; }
+struct THCNumerics<int32_t> {
+  static inline __host__ __device__ int32_t min() { return INT_MIN; }
+  static inline __host__ __device__ int32_t max() { return INT_MAX; }
 
-  static inline __host__ __device__ bool lt(int a, int b) { return a < b; }
-  static inline __host__ __device__ bool le(int a, int b) { return a <= b; }
-  static inline __host__ __device__ bool gt(int a, int b) { return a > b; }
-  static inline __host__ __device__ bool ge(int a, int b) { return a >= b; }
-  static inline __host__ __device__ bool eq(int a, int b) { return a == b; }
-  static inline __host__ __device__ bool ne(int a, int b) { return a != b; }
+  static inline __host__ __device__ bool lt(int32_t a, int32_t b) { return a < b; }
+  static inline __host__ __device__ bool le(int32_t a, int32_t b) { return a <= b; }
+  static inline __host__ __device__ bool gt(int32_t a, int32_t b) { return a > b; }
+  static inline __host__ __device__ bool ge(int32_t a, int32_t b) { return a >= b; }
+  static inline __host__ __device__ bool eq(int32_t a, int32_t b) { return a == b; }
+  static inline __host__ __device__ bool ne(int32_t a, int32_t b) { return a != b; }
 
-  static inline __host__ __device__  int neg(int a) { return -a; }
-  static inline __host__ __device__  int add(int a, int b) { return a + b; }
-  static inline __host__ __device__  int mul(int a, int b) { return a * b; }
-  static inline __host__ __device__  int sub(int a, int b) { return a - b; }
-  static inline __host__ __device__  int div(int a, int b) { return a / b; }
-  static inline __host__ __device__  int abs(int a) { return ::abs(a); }
+  static inline __host__ __device__  int32_t neg(int32_t a) { return -a; }
+  static inline __host__ __device__  int32_t add(int32_t a, int32_t b) { return a + b; }
+  static inline __host__ __device__  int32_t mul(int32_t a, int32_t b) { return a * b; }
+  static inline __host__ __device__  int32_t sub(int32_t a, int32_t b) { return a - b; }
+  static inline __host__ __device__  int32_t div(int32_t a, int32_t b) { return a / b; }
+  static inline __host__ __device__  int32_t abs(int32_t a) { return ::abs(a); }
+  static inline __host__ __device__  int32_t pow(int32_t a, int32_t b) { return powi<int32_t>(a, b); }
 };
 
 template <>
-struct THCNumerics<long> {
-  static inline __host__ __device__ long min() { return LONG_MIN; }
-  static inline __host__ __device__ long max() { return LONG_MAX; }
+struct THCNumerics<int64_t> {
+#ifdef _MSC_VER
+  static inline __host__ __device__ int64_t min() { return _I64_MIN; }
+  static inline __host__ __device__ int64_t max() { return _I64_MAX; }
+#else
+  static inline __host__ __device__ int64_t min() { return LONG_MIN; }
+  static inline __host__ __device__ int64_t max() { return LONG_MAX; }
+#endif
 
-  static inline __host__ __device__ bool lt(long a, long b) { return a < b; }
-  static inline __host__ __device__ bool le(long a, long b) { return a <= b; }
-  static inline __host__ __device__ bool gt(long a, long b) { return a > b; }
-  static inline __host__ __device__ bool ge(long a, long b) { return a >= b; }
-  static inline __host__ __device__ bool eq(long a, long b) { return a == b; }
-  static inline __host__ __device__ bool ne(long a, long b) { return a != b; }
+  static inline __host__ __device__ bool lt(int64_t a, int64_t b) { return a < b; }
+  static inline __host__ __device__ bool le(int64_t a, int64_t b) { return a <= b; }
+  static inline __host__ __device__ bool gt(int64_t a, int64_t b) { return a > b; }
+  static inline __host__ __device__ bool ge(int64_t a, int64_t b) { return a >= b; }
+  static inline __host__ __device__ bool eq(int64_t a, int64_t b) { return a == b; }
+  static inline __host__ __device__ bool ne(int64_t a, int64_t b) { return a != b; }
 
-  static inline __host__ __device__  long neg(long a) { return -a; }
-  static inline __host__ __device__  long add(long a, long b) { return a + b; }
-  static inline __host__ __device__  long mul(long a, long b) { return a * b; }
-  static inline __host__ __device__  long sub(long a, long b) { return a - b; }
-  static inline __host__ __device__  long div(long a, long b) { return a / b; };
-  static inline __host__ __device__  long abs(long a) { return labs(a); }
+
+  static inline __host__ __device__  int64_t neg(int64_t a) { return -a; }
+  static inline __host__ __device__  int64_t add(int64_t a, int64_t b) { return a + b; }
+  static inline __host__ __device__  int64_t mul(int64_t a, int64_t b) { return a * b; }
+  static inline __host__ __device__  int64_t sub(int64_t a, int64_t b) { return a - b; }
+  static inline __host__ __device__  int64_t div(int64_t a, int64_t b) { return a / b; };
+  static inline __host__ __device__  int64_t abs(int64_t a) { return labs(a); }
+  static inline __host__ __device__  int64_t pow(int64_t a, int64_t b) { return powi<int64_t>(a, b); }
 };
 
 #ifdef CUDA_HALF_TENSOR
@@ -246,6 +273,15 @@ struct THCNumerics<half> {
 #endif
   }
 
+  static inline __host__ __device__ half log10(half a) {
+#ifdef __CUDA_ARCH__
+    float fa = __half2float(a);
+    return __float2half(log10f(fa));
+#else // __CUDA_ARCH__
+    return THC_float2half(log10f(THC_half2float(a)));
+#endif
+  }
+
   static inline __host__ __device__ half log1p(half a) {
 #ifdef __CUDA_ARCH__
     float fa = __half2float(a);
@@ -255,12 +291,30 @@ struct THCNumerics<half> {
 #endif
   }
 
+  static inline __host__ __device__ half log2(half a) {
+#ifdef __CUDA_ARCH__
+    float fa = __half2float(a);
+    return __float2half(log2f(fa));
+#else // __CUDA_ARCH__
+    return THC_float2half(log2f(THC_half2float(a)));
+#endif
+  }
+
 static inline __host__ __device__ half lgamma(half a) {
 #ifdef __CUDA_ARCH__
     float fa = __half2float(a);
     return __float2half(lgammaf(fa));
 #else // __CUDA_ARCH__
     return THC_float2half(lgammaf(THC_half2float(a)));
+#endif
+  }
+
+  static inline __host__ __device__ half expm1(half a) {
+#ifdef __CUDA_ARCH__
+    float fa = __half2float(a);
+    return __float2half(expm1f(fa));
+#else // __CUDA_ARCH__
+    return THC_float2half(expm1f(THC_half2float(a)));
 #endif
   }
 
@@ -431,6 +485,26 @@ static inline __host__ __device__ half lgamma(half a) {
 #endif
   }
 
+
+   static inline __host__ __device__ half erf(half a) {
+#ifdef __CUDA_ARCH__
+    float fa = __half2float(a);
+    return __float2half(erff(fa));
+#else // __CUDA_ARCH__
+    return THC_float2half(erff(THC_half2float(a)));
+#endif
+  }
+
+
+   static inline __host__ __device__ half erfinv(half a) {
+#ifdef __CUDA_ARCH__
+    float fa = __half2float(a);
+    return __float2half(erfinvf(fa));
+#else // __CUDA_ARCH__
+    return THC_float2half(erfinvf(THC_half2float(a)));
+#endif
+  }
+
   static inline __host__ __device__ half abs(half a) {
 #ifdef __CUDA_ARCH__
     float fa = __half2float(a);
@@ -530,6 +604,16 @@ static inline __host__ __device__ half lgamma(half a) {
 #endif
   }
 
+  static inline __host__ __device__ half atan2(half a, half b) {
+#ifdef __CUDA_ARCH__
+    float fa = __half2float(a);
+    float fb = __half2float(b);
+    return __float2half(atan2f(fa, fb));
+#else // __CUDA_ARCH__
+    return THC_float2half(atan2f(THC_half2float(a), THC_half2float(b)));
+#endif
+  }
+
 };
 #endif
 
@@ -546,10 +630,14 @@ struct THCNumerics<float> {
   static inline __host__ __device__ bool ne(float a, float b) { return a != b; }
 
   static inline __host__ __device__  float lgamma(float a) { return lgammaf(a);}
+  static inline __host__ __device__  float erfinv(float a) { return erfinvf(a);}
   static inline __host__ __device__  float exp  (float a) { return   expf(a); }
   static inline __host__ __device__  float exp10(float a) { return exp10f(a); }
   static inline __host__ __device__  float log  (float a) { return   logf(a); }
+  static inline __host__ __device__  float log10(float a) { return log10f(a); }
   static inline __host__ __device__  float log1p(float a) { return log1pf(a); }
+  static inline __host__ __device__  float log2 (float a) { return  log2f(a); }
+  static inline __host__ __device__  float expm1(float a) { return expm1f(a); }
   static inline __host__ __device__  float cos  (float a) { return   cosf(a); }
   static inline __host__ __device__  float sin  (float a) { return   sinf(a); }
   static inline __host__ __device__  float sqrt (float a) { return  sqrtf(a); }
@@ -567,6 +655,7 @@ struct THCNumerics<float> {
   static inline __host__ __device__  float tan  (float a) { return   tanf(a); }
   static inline __host__ __device__  float atan (float a) { return  atanf(a); }
   static inline __host__ __device__  float tanh (float a) { return  tanhf(a); }
+  static inline __host__ __device__  float erf  (float a) { return   erff(a); }
   static inline __host__ __device__  float abs  (float a) { return   fabs(a); }
   static inline __host__ __device__  float round(float a) { return roundf(a); }
   static inline __host__ __device__  float frac (float a) { return a - truncf(a); }
@@ -576,6 +665,7 @@ struct THCNumerics<float> {
   static inline __host__ __device__  float mul  (float a, float b) { return a * b; }
   static inline __host__ __device__  float sub  (float a, float b) { return a - b; }
   static inline __host__ __device__  float pow  (float a, float b) { return powf(a, b); }
+  static inline __host__ __device__  float atan2(float a, float b) { return atan2f(a, b); }
 };
 
 template <>
@@ -591,10 +681,14 @@ struct THCNumerics<double> {
   static inline __host__ __device__ bool ne(double a, double b) { return a != b; }
 
   static inline __host__ __device__  double lgamma(double a) { return ::lgamma(a);}
+  static inline __host__ __device__  double erfinv(double a) { return ::erfinv(a);}
   static inline __host__ __device__  double exp  (double a) { return   ::exp(a); }
   static inline __host__ __device__  double exp10(double a) { return ::exp10(a); }
   static inline __host__ __device__  double log  (double a) { return   ::log(a); }
+  static inline __host__ __device__  double log10(double a) { return ::log10(a); }
   static inline __host__ __device__  double log1p(double a) { return ::log1p(a); }
+  static inline __host__ __device__  double log2 (double a) { return  ::log2(a); }
+  static inline __host__ __device__  double expm1(double a) { return ::expm1(a); }
   static inline __host__ __device__  double cos  (double a) { return   ::cos(a); }
   static inline __host__ __device__  double sin  (double a) { return   ::sin(a); }
   static inline __host__ __device__  double sqrt (double a) { return  ::sqrt(a); }
@@ -612,6 +706,7 @@ struct THCNumerics<double> {
   static inline __host__ __device__  double tan  (double a) { return   ::tan(a); }
   static inline __host__ __device__  double atan (double a) { return  ::atan(a); }
   static inline __host__ __device__  double tanh (double a) { return  ::tanh(a); }
+  static inline __host__ __device__  double erf  (double a) { return   ::erf(a); }
   static inline __host__ __device__  double abs  (double a) { return   ::abs(a); }
   static inline __host__ __device__  double round(double a) { return ::round(a); }
   static inline __host__ __device__  double frac (double a) { return a - ::trunc(a); }
@@ -621,6 +716,7 @@ struct THCNumerics<double> {
   static inline __host__ __device__  double mul  (double a, double b) { return a * b; }
   static inline __host__ __device__  double sub  (double a, double b) { return a - b; }
   static inline __host__ __device__  double pow  (double a, double b) { return ::pow(a, b); }
+  static inline __host__ __device__  double atan2(double a, double b) { return ::atan2(a, b); }
 };
 
 /// `half` has some type conversion issues associated with it, since it
@@ -661,6 +757,12 @@ struct ScalarConvert<half, half> {
     return v;
   }
 };
+
+template <typename T, typename U>
+__host__ __device__ T scalar_cast(U u) {
+  return ScalarConvert<U, T>::to(u);
+}
+
 #endif
 
 #endif // THC_NUMERICS_INC

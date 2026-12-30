@@ -3,7 +3,7 @@
 #else
 
 THC_API void
-THCTensor_(sum)(THCState* state, THCTensor *self, THCTensor *src, long dimension, int keepdim) {
+THCTensor_(sum)(THCState* state, THCTensor *self, THCTensor *src, int dimension, int keepdim) {
   THCAssertSameGPU(THCTensor_(checkGPU)(state, 2, self, src));
   if (!THC_reduceDim(state, self, src,
                      thrust::identity<real>(),
@@ -19,7 +19,7 @@ THCTensor_(sum)(THCState* state, THCTensor *self, THCTensor *src, long dimension
 }
 
 THC_API void
-THCTensor_(prod)(THCState* state, THCTensor *self, THCTensor *src, long dimension, int keepdim) {
+THCTensor_(prod)(THCState* state, THCTensor *self, THCTensor *src, int dimension, int keepdim) {
   THCAssertSameGPU(THCTensor_(checkGPU)(state, 2, self, src));
   if (!THC_reduceDim(state, self, src,
                      thrust::identity<real>(),
@@ -35,17 +35,17 @@ THCTensor_(prod)(THCState* state, THCTensor *self, THCTensor *src, long dimensio
 }
 
 THC_API void
-THCTensor_(mean)(THCState *state, THCTensor *self, THCTensor *src, long dim, int keepdim)
+THCTensor_(mean)(THCState *state, THCTensor *self, THCTensor *src, int dim, int keepdim)
 {
   THCAssertSameGPU(THCTensor_(checkGPU)(state, 2, self, src));
   THCTensor_(sum)(state, self, src, dim, keepdim);
-  THCTensor_(div)(state, self, self, ScalarConvert<long, real>::to(THCTensor_(size)(state, src, dim)));
+  THCTensor_(div)(state, self, self, ScalarConvert<int64_t, real>::to(THCTensor_(size)(state, src, dim)));
 }
 
 #if defined(THC_REAL_IS_FLOAT) || defined(THC_REAL_IS_DOUBLE) || defined(THC_REAL_IS_HALF)
 
 THC_API void
-THCTensor_(renorm)(THCState *state, THCTensor* self, THCTensor* src, real value, long dimension, real maxnorm)
+THCTensor_(renorm)(THCState *state, THCTensor* self, THCTensor* src, real value, int dimension, real maxnorm)
 {
   THCAssertSameGPU(THCTensor_(checkGPU)(state, 2, self, src));
   THCTensor *self_;
@@ -74,9 +74,12 @@ THCTensor_(renorm)(THCState *state, THCTensor* self, THCTensor* src, real value,
 }
 
 THC_API void
-THCTensor_(std)(THCState *state, THCTensor *self_, THCTensor *src, long dimension, int biased, int keepdim)
+THCTensor_(std)(THCState *state, THCTensor *self_, THCTensor *src, int dimension, int biased, int keepdim)
 {
   THCAssertSameGPU(THCTensor_(checkGPU)(state, 2, self_, src));
+
+  TensorUtils<THCTensor>::preserveReduceDimSemantics(
+      state, self_, THCTensor_(nDimension)(state, src), dimension, keepdim);
   THLongStorage *dim = THCTensor_(newSizeOf)(state, src);
   THLongStorage_set(dim, dimension, 1);
   THCTensor_(resize)(state, self_, dim, NULL);
@@ -86,9 +89,9 @@ THCTensor_(std)(THCState *state, THCTensor *self_, THCTensor *src, long dimensio
   src = THCTensor_(newContiguous)(state, src);
 
   if (dimension == THCTensor_(nDimension)(state, src) - 1) {
-    THCTensor_varInnermostDim<THCTensor, real, true>(state, self, src, biased);
+    THCTensor_varInnermostDim<THCTensor, real, accreal, true>(state, self, src, biased);
   } else {
-    THCTensor_varOuterDim<THCTensor, real, true>(state, self, src, dimension, biased);
+    THCTensor_varOuterDim<THCTensor, real, accreal, true>(state, self, src, dimension, biased);
   }
 
   THCTensor_(free)(state, src);
@@ -100,9 +103,12 @@ THCTensor_(std)(THCState *state, THCTensor *self_, THCTensor *src, long dimensio
 }
 
 THC_API void
-THCTensor_(var)(THCState *state, THCTensor *self_, THCTensor *src, long dimension, int biased, int keepdim)
+THCTensor_(var)(THCState *state, THCTensor *self_, THCTensor *src, int dimension, int biased, int keepdim)
 {
   THCAssertSameGPU(THCTensor_(checkGPU)(state, 2, self_, src));
+
+  TensorUtils<THCTensor>::preserveReduceDimSemantics(
+      state, self_, THCTensor_(nDimension)(state, src), dimension, keepdim);
   THLongStorage *dim = THCTensor_(newSizeOf)(state, src);
   THLongStorage_set(dim, dimension, 1);
   THCTensor_(resize)(state, self_, dim, NULL);
@@ -112,9 +118,9 @@ THCTensor_(var)(THCState *state, THCTensor *self_, THCTensor *src, long dimensio
   src = THCTensor_(newContiguous)(state, src);
 
   if (dimension == THCTensor_(nDimension)(state, src) - 1) {
-    THCTensor_varInnermostDim<THCTensor, real, false>(state, self, src, biased);
+    THCTensor_varInnermostDim<THCTensor, real, accreal, false>(state, self, src, biased);
   } else {
-    THCTensor_varOuterDim<THCTensor, real, false>(state, self, src, dimension, biased);
+    THCTensor_varOuterDim<THCTensor, real, accreal, false>(state, self, src, dimension, biased);
   }
 
   THCTensor_(free)(state, src);
@@ -158,7 +164,7 @@ THCTensor_(varall)(THCState *state, THCTensor *self, int biased)
 }
 
 THC_API void
-THCTensor_(norm)(THCState *state, THCTensor* self, THCTensor* src, real value, long dimension, int keepdim)
+THCTensor_(norm)(THCState *state, THCTensor* self, THCTensor* src, real value, int dimension, int keepdim)
 {
   THCAssertSameGPU(THCTensor_(checkGPU)(state, 2, self, src));
   if (THCNumerics<real>::eq(value, ScalarConvert<float, real>::to(0.0))) {
@@ -368,11 +374,11 @@ THCTensor_(median)(THCState *state,
                    THCTensor *values,
                    THCudaLongTensor *indices,
                    THCTensor *self,
-                   long dimension,
+                   int dimension,
                    int keepdim) {
   THCAssertSameGPU(THCTensor_(checkGPU)(state, 1, self));
 
-  long t_size_dim, k;
+  int64_t t_size_dim, k;
 
   t_size_dim = THCTensor_(size)(state, self, dimension);
 
@@ -383,16 +389,24 @@ THCTensor_(median)(THCState *state,
 
   THCTensor_(sort)(state, sorted, sorted_indices, self, dimension, 0);
 
-  THCTensor_(narrow)(state, values, sorted, dimension, k, 1);
-  THCudaLongTensor_narrow(state, indices, sorted_indices, dimension, k, 1);
+  THCTensor *newValues = THCTensor_(newNarrow)(state, sorted, dimension, k, 1);
+  THCudaLongTensor *newIndices = THCudaLongTensor_newNarrow(state, sorted_indices, dimension, k, 1);
 
   THCTensor_(free)(state, sorted);
   THCudaLongTensor_free(state, sorted_indices);
 
   if (!keepdim) {
-    THCTensor_(squeeze1d)(state, values, values, dimension);
-    THCudaLongTensor_squeeze1d(state, indices, indices, dimension);
+    THCTensor_(squeeze1d)(state, newValues, newValues, dimension);
+    THCudaLongTensor_squeeze1d(state, newIndices, newIndices, dimension);
   }
+
+  THCTensor_(resizeAs)(state, values, newValues);
+  THCudaLongTensor_resizeAs(state, indices, newIndices);
+  THCTensor_(copy)(state, values, newValues);
+  THCudaLongTensor_copy(state, indices, newIndices);
+
+  THCTensor_(free)(state, newValues);
+  THCudaLongTensor_free(state, newIndices);
 
   THCudaCheck(cudaGetLastError());
 }
@@ -402,18 +416,18 @@ THCTensor_(max)(THCState *state,
                 THCTensor *values,
                 THCudaLongTensor *indices,
                 THCTensor *src,
-                long dimension,
+                int dimension,
                 int keepdim) {
   THCAssertSameGPU(THCTensor_(checkGPU)(state, 3, values, indices, src));
 
-  thrust::pair<typename TensorUtils<THCTensor>::DataType, long>
+  thrust::pair<typename TensorUtils<THCTensor>::DataType, int64_t>
     init =
-    thrust::make_pair<typename TensorUtils<THCTensor>::DataType, long>(
-      THCNumerics<typename TensorUtils<THCTensor>::DataType>::min(), 1);
+    thrust::make_pair<typename TensorUtils<THCTensor>::DataType, int64_t>(
+      THCNumerics<typename TensorUtils<THCTensor>::DataType>::min(), 0);
 
   return THC_reduceDimIndex(
     state, values, indices, src, dimension, keepdim, init,
-    MaxValuePair<typename TensorUtils<THCTensor>::DataType, long>());
+    MaxValuePair<typename TensorUtils<THCTensor>::DataType, int64_t>());
 }
 
 THC_API void
@@ -421,18 +435,18 @@ THCTensor_(min)(THCState *state,
                 THCTensor *values,
                 THCudaLongTensor *indices,
                 THCTensor *src,
-                long dimension,
+                int dimension,
                 int keepdim) {
   THCAssertSameGPU(THCTensor_(checkGPU)(state, 3, values, indices, src));
 
-  thrust::pair<typename TensorUtils<THCTensor>::DataType, long>
+  thrust::pair<typename TensorUtils<THCTensor>::DataType, int64_t>
     init =
-    thrust::make_pair<typename TensorUtils<THCTensor>::DataType, long>(
-      THCNumerics<typename TensorUtils<THCTensor>::DataType>::max(), 1);
+    thrust::make_pair<typename TensorUtils<THCTensor>::DataType, int64_t>(
+      THCNumerics<typename TensorUtils<THCTensor>::DataType>::max(), 0);
 
   return THC_reduceDimIndex(
     state, values, indices, src, dimension, keepdim, init,
-    MinValuePair<typename TensorUtils<THCTensor>::DataType, long>());
+    MinValuePair<typename TensorUtils<THCTensor>::DataType, int64_t>());
 }
 
 #endif

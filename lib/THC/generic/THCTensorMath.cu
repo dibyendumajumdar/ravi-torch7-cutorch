@@ -90,18 +90,41 @@ void THCTensor_(cat)(THCState *state, THCTensor *result,
   THCTensor_(catArray)(state, result, inputs, 2, dimension);
 }
 
+void THCTensor_(check_shape_except_dim)(THCState *state, 
+    THCTensor *first, THCTensor *second, int dimension);
+inline void THCTensor_(check_shape_except_dim)(THCState *state, 
+    THCTensor *first, THCTensor *second, int dimension)
+{
+  int first_dims = THCTensor_(nDimension)(state, first);
+  int second_dims = THCTensor_(nDimension)(state, second);
+  THArgCheck(first_dims == second_dims, 0,
+      "Tensors must have same number of dimensions: got %d and %d",
+      first_dims, second_dims);
+  for (int dim = 0; dim < first_dims; dim++) {
+    if (dim == dimension) {
+      continue;
+    }
+    int64_t first_dim_size = THCTensor_(size)(state, first, dim);
+    int64_t second_dim_size = THCTensor_(size)(state, second, dim);
+    THArgCheck(first_dim_size == second_dim_size, 0,
+        "Sizes of tensors must match except in dimension %d. Got %lld and %lld in dimension %d",
+        dimension, (long long)first_dim_size, (long long)second_dim_size, dim);
+  }
+}
+
 void THCTensor_(catArray)(THCState *state, THCTensor *result,
 			  THCTensor **inputs, int numInputs, int dimension)
 {
   THLongStorage *size;
   int i, j, cohortMax;
-  long offset;
+  int64_t offset;
   bool hasEmptyInput = false;
+  THCTensor *notEmptyTensor = NULL;
 
   // Even in the case where dimension is negative (i.e. when we want
   // to cat along the last dimension), this logic still works, as the
   // loop below will overwrite the value
-  int maxDim = dimension + 1;
+  int nDims = dimension + 1;
 
   // cat_dimension is the actual dimension we cat along
   int cat_dimension = dimension;
@@ -110,61 +133,49 @@ void THCTensor_(catArray)(THCState *state, THCTensor *result,
   {
     int inputDim = THCTensor_(nDimension)(state, inputs[i]);
     hasEmptyInput |= !inputDim;
-    maxDim = THMax(maxDim, inputDim);
+    if (inputDim > 0) {
+      nDims = inputDim;
+      notEmptyTensor = inputs[i];
+    }
+  }
+
+  // If all inputs are empty tensors, return an empty tensor
+  if (notEmptyTensor == NULL) {
+    return;
   }
 
   // In the event that the user specified -1 as the concat dimension, then
-  // we want to pick the maxDim  as dimension to cat along (and thus maxDim - 1 as the
-  // value due to 0-based indexing). If the maxDim is // 0 (i.e. we are catting all
+  // we want to pick the nDims as dimension to cat along (and thus nDims - 1 as the
+  // value due to 0-based indexing). If the nDims is // 0 (i.e. we are catting all
   // empty tensors), then we set cat_dimension to be 0
   if (dimension + TH_INDEX_BASE == -1) {
-    cat_dimension = maxDim ? (maxDim - 1) : 0;
+    cat_dimension = nDims ? (nDims - 1) : 0;
   }
 
   THArgCheck(numInputs > 0, 3, "invalid number of inputs %d", numInputs);
   THArgCheck(cat_dimension >= 0, 4, "invalid dimension %d", dimension + TH_INDEX_BASE);
-
-  size = THLongStorage_newWithSize(maxDim);
-  for(i = 0; i < maxDim; i++)
-  {
-    // dimSize is either the size of the dim if it exists, either 1 if #dim > 0, otherwise 0
-    long dimSize = i < THCTensor_(nDimension)(state, inputs[0])
-                       ? THCTensor_(size)(state, inputs[0], i)
-                       : THMin(THCTensor_(nDimension)(state, inputs[0]), 1);
-    if (i == cat_dimension)
-    {
-      for (j = 1; j < numInputs; j++)
-      {
-        // accumulate the size over the dimension we want to cat on.
-        // Empty tensors are allowed
-        dimSize += i < THCTensor_(nDimension)(state, inputs[j])
-                       ? THCTensor_(size)(state, inputs[j], i)
-                       : THMin(THCTensor_(nDimension)(state, inputs[j]), 1);
-      }
+  
+  size = THLongStorage_newWithSize(nDims);
+  
+  // Compute size of the result in the cat dimension
+  int64_t cat_dim_size = 0;
+  for (int i = 0; i < numInputs; i++) {
+    THCTensor *tensor = inputs[i];
+    if (THCTensor_(nDimension)(state, tensor) == 0) {
+      continue;
     }
-    else
-    {
-      for (j = 1; j < numInputs; j++)
-      {
-        long sz = i < THCTensor_(nDimension)(state, inputs[j])
-                      ? THCTensor_(size)(state, inputs[j], i)
-                      : THMin(THCTensor_(nDimension)(state, inputs[j]), 1);
-
-        // If it's a dimension we're not catting on
-        // Then fail if sizes are different AND > 0
-        if (dimSize != sz && dimSize && sz) {
-          THLongStorage_free(size);
-          THError("inconsistent tensor sizes");
-        }
-        else if(!dimSize)
-        {
-          dimSize = sz;
-        }
-      }
-    }
-    size->data[i] = dimSize;
+    THCTensor_(check_shape_except_dim)(state, notEmptyTensor, tensor, cat_dimension);
+    cat_dim_size += THCTensor_(size)(state, tensor, cat_dimension);
   }
 
+  // Compute the size of the result
+  for (int dim = 0; dim < nDims; dim++) {
+    int64_t result_dim_size = THCTensor_(size)(state, notEmptyTensor, dim);
+    if (dim == cat_dimension) {
+      result_dim_size = cat_dim_size;
+    }
+    size->data[dim] = result_dim_size;
+  }
   THCTensor_(resize)(state, result, size, NULL);
   THLongStorage_free(size);
 
@@ -198,7 +209,7 @@ void THCTensor_(catArray)(THCState *state, THCTensor *result,
     OutputTensorSizeStride<unsigned int, CAT_ARRAY_MAX_INPUT_DIMS> param;
 
     // Next, let's initialize the size, stride arrays for the output Tensor.
-    for (i = 0; i < maxDim; ++i) {
+    for (i = 0; i < nDims; ++i) {
       param.outputSize[i] = THCTensor_(size)(state, result, i);
       param.outputStride[i] = THCTensor_(stride)(state, result, i);
     }
@@ -216,7 +227,7 @@ void THCTensor_(catArray)(THCState *state, THCTensor *result,
       CatArrInputTensor<real, unsigned int>* stackInputs = (CatArrInputTensor<real, unsigned int>*) THCudaHostAlloc(state, tensorMetadataSize);
       cohortMax = 0;
       for (j = 0; j < CAT_ARRAY_BATCH_SIZE && (i+j) < numInputs; ++j) {
-        long dimSize = cat_dimension < THCTensor_(nDimension)(state, inputs[i+j])
+        int64_t dimSize = cat_dimension < THCTensor_(nDimension)(state, inputs[i+j])
           ? THCTensor_(size)(state, inputs[i+j], cat_dimension)
           : 1;
 
@@ -224,7 +235,7 @@ void THCTensor_(catArray)(THCState *state, THCTensor *result,
         stackInputs[j].offset = offset;
         stackInputs[j].dimSize = dimSize;
         stackInputs[j].nElements = THCTensor_(nElement)(state, inputs[i+j]);
-        cohortMax = cohortMax > stackInputs[j].nElements ? cohortMax : stackInputs[j].nElements;
+        cohortMax = cohortMax > (int) stackInputs[j].nElements ? cohortMax : (int) stackInputs[j].nElements;
 
         // update offset
         offset += dimSize;
@@ -250,7 +261,7 @@ void THCTensor_(catArray)(THCState *state, THCTensor *result,
       getCatGrid(state, j, catGrid);
 
 
-      switch (maxDim) {
+      switch (nDims) {
         case 1:
           HANDLE_CASE(1);
           break;
@@ -275,7 +286,7 @@ void THCTensor_(catArray)(THCState *state, THCTensor *result,
       // No reason to copy when input is empty
       if (!THCTensor_(nDimension)(state, inputs[j])) continue;
 
-      long dimSize = cat_dimension < THCTensor_(nDimension)(state, inputs[j])
+      int64_t dimSize = cat_dimension < THCTensor_(nDimension)(state, inputs[j])
                ? THCTensor_(size)(state, inputs[j], cat_dimension)
                : 1;
 
@@ -301,16 +312,16 @@ void THCTensor_(nonzero)(THCState* state, THCudaLongTensor *tensor,
   thrust::device_ptr<real> self_data(THCTensor_(data)(state, self));
 
   int num_dim = THCTensor_(nDimension)(state, self);
-  long N = THCTensor_(nElement)(state, self);
+  int64_t N = THCTensor_(nElement)(state, self);
 
   THCudaLongTensor_resize2d(state, tensor, N, num_dim);
   tensor = THCudaLongTensor_newContiguous(state, tensor);
-  thrust::device_ptr<long> tensor_data(THCudaLongTensor_data(state, tensor));
+  thrust::device_ptr<int64_t> tensor_data(THCudaLongTensor_data(state, tensor));
 
-  thrust::counting_iterator<long> idxfirst(0);
-  thrust::counting_iterator<long> idxlast = idxfirst + N;
+  thrust::counting_iterator<int64_t> idxfirst(0);
+  thrust::counting_iterator<int64_t> idxlast = idxfirst + N;
 
-  typedef thrust::device_ptr<long> Iter;
+  typedef thrust::device_ptr<int64_t> Iter;
   strided_range<Iter> strided_tensor(tensor_data,
                                      tensor_data+N*num_dim, num_dim);
 
@@ -329,9 +340,9 @@ void THCTensor_(nonzero)(THCState* state, THCudaLongTensor *tensor,
     NonZeroOp<real>()
   );
 
-  long num_nonzeros = thrust::distance(strided_tensor.begin(), dend);
+  int64_t num_nonzeros = thrust::distance(strided_tensor.begin(), dend);
 
-  long div = 1;
+  int64_t div = 1;
   for (int dim = num_dim-1; dim >= 0; dim--) {
     strided_range<Iter> stride_dim(tensor_data+dim,
                                    tensor_data+N*num_dim, num_dim);
@@ -355,33 +366,33 @@ void THCTensor_(nonzero)(THCState* state, THCudaLongTensor *tensor,
   THCudaCheck(cudaGetLastError());
 }
 
-void THCTensor_(diag)(THCState *state, THCTensor *self_, THCTensor *src_, long k){
+void THCTensor_(diag)(THCState *state, THCTensor *self_, THCTensor *src_, int64_t k){
   THCAssertSameGPU(THCTensor_(checkGPU)(state, 2, self_, src_));
   int nDimension = THCTensor_(nDimension)(state, src_);
   THArgCheck((nDimension == 2) || (nDimension == 1), 1, "expected a matrix or a vector");
   if (nDimension == 2) {
-    long stride0 = THCTensor_(stride)(state, src_, 0);
-    long stride1 = THCTensor_(stride)(state, src_, 1);
-    long size0 = THCTensor_(size)(state, src_, 0);
-    long size1 = THCTensor_(size)(state, src_, 1);
-    long size = (k > 0) ? min((long long)size0, (long long)size1 - k) : min((long long)size0 + k, (long long)size1);
+    int64_t stride0 = THCTensor_(stride)(state, src_, 0);
+    int64_t stride1 = THCTensor_(stride)(state, src_, 1);
+    int64_t size0 = THCTensor_(size)(state, src_, 0);
+    int64_t size1 = THCTensor_(size)(state, src_, 1);
+    int64_t size = (k > 0) ? min((int64_t)size0, (int64_t)size1 - k) : min((int64_t)size0 + k, (int64_t)size1);
     THCTensor_(resize1d)(state, self_, size);
-    long strideSelf = THCTensor_(stride)(state, self_, 0);
-    const dim3 threads(min((long long)THCState_getCurrentDeviceProperties(state)->maxThreadsPerBlock, (long long)size));
-    dim3 grid(min((long long)1024, (long long)THCCeilDiv(size, (long)threads.x)));
-    long start = (k >= 0 ? k * stride1 : -k * stride0);
+    int64_t strideSelf = THCTensor_(stride)(state, self_, 0);
+    const dim3 threads(min((int64_t)THCState_getCurrentDeviceProperties(state)->maxThreadsPerBlock, (int64_t)size));
+    dim3 grid(min((int64_t)1024, (int64_t)THCCeilDiv(size, (int64_t)threads.x)));
+    int64_t start = (k >= 0 ? k * stride1 : -k * stride0);
     THCTensor_copyFromDiagonal<real><<<grid, threads, 0, THCState_getCurrentStream(state)>>>
     (THCTensor_(data)(state, self_), THCTensor_(data)(state, src_), start, size, stride0 + stride1, strideSelf);
   } else {
     ptrdiff_t totalElements = THCTensor_(nElement)(state, src_);
     ptrdiff_t size = (k > 0) ? totalElements + k : totalElements - k;
-    long strideSrc = THCTensor_(stride)(state, src_, 0);
+    int64_t strideSrc = THCTensor_(stride)(state, src_, 0);
     THCTensor_(resize2d)(state, self_, size, size);
     THCTensor_(zero)(state, self_);
-    long stride0 = THCTensor_(stride)(state, self_, 0);
-    long stride1 = THCTensor_(stride)(state, self_, 1);
-    const dim3 threads(min((long long)THCState_getCurrentDeviceProperties(state)->maxThreadsPerBlock, (long long)size));
-    dim3 grid(min((long long)1024, (long long)THCCeilDiv(size, (ptrdiff_t)threads.x)));
+    int64_t stride0 = THCTensor_(stride)(state, self_, 0);
+    int64_t stride1 = THCTensor_(stride)(state, self_, 1);
+    const dim3 threads(min((int64_t)THCState_getCurrentDeviceProperties(state)->maxThreadsPerBlock, (int64_t)size));
+    dim3 grid(min((int64_t)1024, (int64_t)THCCeilDiv(size, (ptrdiff_t)threads.x)));
     ptrdiff_t start = (k >= 0 ? k * stride1 : -k * stride0);
     THCTensor_copyToDiagonal<real><<<grid, threads, 0, THCState_getCurrentStream(state)>>>
     (THCTensor_(data)(state, self_), THCTensor_(data)(state, src_), start, totalElements, stride0 + stride1, strideSrc);
@@ -389,7 +400,7 @@ void THCTensor_(diag)(THCState *state, THCTensor *self_, THCTensor *src_, long k
   THCudaCheck(cudaGetLastError());
 }
 
-void THCTensor_(eye)(THCState *state, THCTensor *self_, long n, long m)
+void THCTensor_(eye)(THCState *state, THCTensor *self_, int64_t n, int64_t m)
 {
   THCAssertSameGPU(THCTensor_(checkGPU)(state, 1, self_));
   THArgCheck(n > 0, 1, "invalid argument");
@@ -400,9 +411,9 @@ void THCTensor_(eye)(THCState *state, THCTensor *self_, long n, long m)
   THCTensor_(resize2d)(state, self_, n, m);
   THCTensor_(zero)(state, self_);
 
-  long sz = THMin(n, m);
-  long stride = THCTensor_(stride)(state, self_, 0) +
-                THCTensor_(stride)(state, self_, 1);
+  int64_t sz = THMin(n, m);
+  int64_t stride = THCTensor_(stride)(state, self_, 0) +
+                   THCTensor_(stride)(state, self_, 1);
 
   THCTensor *diag = THCTensor_(newWithStorage1d)(state, self_->storage,
       self_->storageOffset,  sz, stride);
@@ -423,7 +434,7 @@ accreal THCTensor_(trace)(THCState *state, THCTensor *src_) {
 
 #if defined(THC_REAL_IS_FLOAT) || defined(THC_REAL_IS_DOUBLE) || defined(THC_REAL_IS_HALF)
 
-void THCTensor_(linspace)(THCState *state, THCTensor *r_, real a, real b, long n) {
+void THCTensor_(linspace)(THCState *state, THCTensor *r_, real a, real b, int64_t n) {
   THCAssertSameGPU(THCTensor_(checkGPU)(state, 1, r_));
   THArgCheck(n > 1 || (n == 1 && (a == b)), 3, "invalid number of points");
   if (THCTensor_(nElement)(state, r_) != n) THCTensor_(resize1d)(state, r_, n);
@@ -433,7 +444,7 @@ void THCTensor_(linspace)(THCState *state, THCTensor *r_, real a, real b, long n
                    ? r_ // if r_ is contiguous we can direct work on it
                    : THCTensor_(newContiguous)(state, r_);
     real step = THCNumerics<real>::div(THCNumerics<real>::sub(b, a),
-                                       ScalarConvert<long,real>::to(n - 1));
+                                       ScalarConvert<int64_t,real>::to(n - 1));
     LinspaceOp<real> linspace_method(a, step);
     thrust::device_ptr<real> data_(THCTensor_(data)(state, r));
     thrust::tabulate(data_, data_ + n, linspace_method);
@@ -444,7 +455,7 @@ void THCTensor_(linspace)(THCState *state, THCTensor *r_, real a, real b, long n
   THCudaCheck(cudaGetLastError());
 }
 
-void THCTensor_(logspace)(THCState *state, THCTensor *r_, real a, real b, long n) {
+void THCTensor_(logspace)(THCState *state, THCTensor *r_, real a, real b, int64_t n) {
   THCAssertSameGPU(THCTensor_(checkGPU)(state, 1, r_));
   THArgCheck(n > 1 || (n == 1 && (a == b)), 3, "invalid number of points");
   if (THCTensor_(nElement)(state, r_) != n) THCTensor_(resize1d)(state, r_, n);
@@ -454,7 +465,7 @@ void THCTensor_(logspace)(THCState *state, THCTensor *r_, real a, real b, long n
                    ? r_
                    : THCTensor_(newContiguous)(state, r_);
     real step = THCNumerics<real>::div(THCNumerics<real>::sub(b, a),
-                                       ScalarConvert<long,real>::to(n - 1));
+                                       ScalarConvert<int64_t,real>::to(n - 1));
     LogspaceOp<real> logspace_method(a, step);
     thrust::device_ptr<real> data_(THCTensor_(data)(state, r));
     thrust::tabulate(data_, data_ + n, logspace_method);
@@ -469,30 +480,32 @@ void THCTensor_(logspace)(THCState *state, THCTensor *r_, real a, real b, long n
 
 void THCTensor_(range)(THCState *state, THCTensor *r_, accreal xmin, accreal xmax, accreal step) {
   THCAssertSameGPU(THCTensor_(checkGPU)(state, 1, r_));
-  THArgCheck(step > 0 || step < 0, 3, "step must be a non-null number");
+  THArgCheck(step > 0 || step < 0, 3, "step must be nonzero");
   THArgCheck(((step > 0) && (xmax >= xmin)) || ((step < 0) && (xmax <= xmin))
-              , 2, "upper bound and larger bound incoherent with step sign");
+              , 2, "upper bound and larger bound inconsistent with step sign");
   ptrdiff_t size = (ptrdiff_t) (((xmax - xmin) / step) + 1);
   if (THCTensor_(nElement)(state, r_) != size) THCTensor_(resize1d)(state, r_, size);
-  THCTensor *r = THCTensor_(isContiguous)(state, r_)
-                 ? r_
-                 : THCTensor_(newContiguous)(state, r_);
+  THCTensor *r = THCTensor_(newContiguous)(state, r_);
   LinspaceOp<real,accreal> linspace_method(xmin, step);
   thrust::device_ptr<real> data_(THCTensor_(data)(state, r));
   thrust::tabulate(data_, data_ + size, linspace_method);
-  if (!THCTensor_(isContiguous)(state, r_)) THCTensor_(freeCopyTo)(state, r, r_);
+  THCTensor_(freeCopyTo)(state, r, r_);
   THCudaCheck(cudaGetLastError());
 }
 
 void THCTensor_(arange)(THCState* state, THCTensor *r_, accreal xmin, accreal xmax, accreal step) {
-#if defined(THC_REAL_IS_FLOAT) || defined(THC_REAL_IS_DOUBLE) || defined(THC_REAL_IS_HALF)
-  int m = fmod(xmax - xmin, step) == 0;
-#else
-  int m = (xmax - xmin) % step == 0;
-#endif
-  if (m)
-    xmax -= step;
-  THCTensor_(range)(state, r_, xmin, xmax, step);
+  THCAssertSameGPU(THCTensor_(checkGPU)(state, 1, r_));
+  THArgCheck(step > 0 || step < 0, 3, "step must be nonzero");
+  THArgCheck(((step > 0) && (xmax >= xmin)) || ((step < 0) && (xmax <= xmin))
+              , 2, "upper bound and larger bound inconsistent with step sign");
+  ptrdiff_t size = (ptrdiff_t) ceil(ScalarConvert<accreal, double>::to(xmax - xmin) / step);
+  if (THCTensor_(nElement)(state, r_) != size) THCTensor_(resize1d)(state, r_, size);
+  THCTensor *r = THCTensor_(newContiguous)(state, r_);
+  LinspaceOp<real,accreal> linspace_method(xmin, step);
+  thrust::device_ptr<real> data_(THCTensor_(data)(state, r));
+  thrust::tabulate(data_, data_ + size, linspace_method);
+  THCTensor_(freeCopyTo)(state, r, r_);
+  THCudaCheck(cudaGetLastError());
 }
 
 #endif
