@@ -9,6 +9,7 @@
 #include <thrust/extrema.h>
 #include <thrust/execution_policy.h>
 #include <thrust/sequence.h>
+#include <thrust/iterator/constant_iterator.h>
 
 #include "THCTensorMode.cuh"
 

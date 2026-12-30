@@ -6,6 +6,7 @@
 #include "THCSleep.h"
 #include "THCTensorRandom.h"
 #include "THCHalf.h" // for CUDA_HALF_TENSOR
+#include <cuda.h> // for CUDA_VERSION
 
 extern void cutorch_CudaByteStorage_init(lua_State* L);
 extern void cutorch_CudaCharStorage_init(lua_State* L);
@@ -935,7 +936,12 @@ static int cutorch_isManagedPtr(lua_State *L)
     lua_pushboolean(L, 0);
   } else {
     THCudaCheck(res);
+#if CUDA_VERSION >= 10000
+    /* isManaged was removed in CUDA 11 */
+    lua_pushboolean(L, attributes.type == cudaMemoryTypeManaged);
+#else
     lua_pushboolean(L, attributes.isManaged);
+#endif
   }
   return 1;
 }

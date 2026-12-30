@@ -4,6 +4,8 @@ if not cutorch then
    runtests = true
 end
 
+local unpack = unpack or table.unpack
+
 local test = {}
 local minsize = 5
 local maxsize = 10
@@ -139,7 +141,7 @@ end
 -- Create a test tensor bounded by total size `maxSize`
 local function createTestTensorMaxSize(allowHoles, allowTransposition, maxSize)
    local dims = chooseInt(1, 5)
-   local maxDimSize = math.ceil(math.pow(maxSize, 1 / dims))
+   local maxDimSize = math.ceil(maxSize ^ (1 / dims))
    local sizes = nil
 
    while true do

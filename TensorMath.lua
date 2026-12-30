@@ -4,6 +4,9 @@ local interface = wrap.CInterface.new()
 local method = wrap.CInterface.new()
 local argtypes = wrap.CInterface.argtypes
 
+-- the cwrap of ravi-torch7 names the integer types by size
+argtypes['short'] = argtypes['short'] or argtypes['int16_t']
+
 argtypes['ptrdiff_t'] = {
 
   helpname = function(arg)
@@ -971,6 +974,33 @@ for k, Tensor_ in pairs(handledTypenames) do
         {{name=Tensor, returned=true},
             {name='double'}})
 
+-- random(): the whole range of the type; random(b): 1..b; random(a, b): a..b, as in torch.
+-- THC's clampedRandom excludes the upper bound.
+interface:print((string.gsub([[
+static void THTENSOR_random2__(THCState *state, THTENSOR *self, int64_t a, int64_t b)
+{
+  THArgCheck(b >= a, 2, "upper bound must be larger than lower bound");
+  THTENSOR_clampedRandom(state, self, a, b + 1);
+}
+
+static void THTENSOR_random1__(THCState *state, THTENSOR *self, int64_t b)
+{
+  THArgCheck(b > 0, 1, "upper bound must be strictly positive");
+  THTENSOR_clampedRandom(state, self, 1, b + 1);
+}
+]], 'THTENSOR', 'TH' .. Tensor)))
+
+wrap("random",
+     cname("random2__"),
+     {{name=Tensor, returned=true},
+      {name='int64_t'},
+      {name='int64_t'}},
+     cname("random1__"),
+     {{name=Tensor, returned=true},
+      {name='int64_t'}},
+     cname("random"),
+     {{name=Tensor, returned=true}})
+
     wrap("bernoulli",
         cname("bernoulli"),
         {{name=Tensor, returned=true},
@@ -1010,6 +1040,12 @@ for k, Tensor_ in pairs(handledTypenames) do
                   {name=Tensor, method={default=1}}})
 
        end
+
+       wrap("polygamma",
+            cname("polygamma"),
+            {{name=Tensor, default=true, returned=true, method={default='nil'}},
+               {name="int64_t"},
+               {name=Tensor, method={default=1}}})
 
        wrap("linspace",
             cname("linspace"),
@@ -1908,6 +1944,12 @@ for _,name in ipairs({"log", "log1p", "exp",
 
 end
 
+wrap("polygamma",
+     cname("polygamma"),
+     {{name=Tensor, default=true, returned=true, method={default='nil'}},
+      {name="int64_t"},
+      {name=Tensor, method={default=1}}})
+
 wrap("atan2",
      cname("atan2"),
      {{name=Tensor, default=true, returned=true, method={default='nil'}},
@@ -2018,6 +2060,33 @@ wrap("geometric",
     cname("geometric"),
     {{name=Tensor, returned=true},
         {name='double'}})
+
+-- random(): the whole range of the type; random(b): 1..b; random(a, b): a..b, as in torch.
+-- THC's clampedRandom excludes the upper bound.
+interface:print((string.gsub([[
+static void THTENSOR_random2__(THCState *state, THTENSOR *self, int64_t a, int64_t b)
+{
+  THArgCheck(b >= a, 2, "upper bound must be larger than lower bound");
+  THTENSOR_clampedRandom(state, self, a, b + 1);
+}
+
+static void THTENSOR_random1__(THCState *state, THTENSOR *self, int64_t b)
+{
+  THArgCheck(b > 0, 1, "upper bound must be strictly positive");
+  THTENSOR_clampedRandom(state, self, 1, b + 1);
+}
+]], 'THTENSOR', 'TH' .. Tensor)))
+
+wrap("random",
+     cname("random2__"),
+     {{name=Tensor, returned=true},
+      {name='int64_t'},
+      {name='int64_t'}},
+     cname("random1__"),
+     {{name=Tensor, returned=true},
+      {name='int64_t'}},
+     cname("random"),
+     {{name=Tensor, returned=true}})
 
 wrap("bernoulli",
     cname("bernoulli"),

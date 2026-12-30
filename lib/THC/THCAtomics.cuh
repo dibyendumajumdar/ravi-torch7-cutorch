@@ -1,6 +1,7 @@
 #ifndef THC_ATOMICS_INC
 #define THC_ATOMICS_INC
 
+#include <cuda.h>
 #include "THC.h"
 #include "THCHalf.h"
 #include "THCNumerics.cuh"
@@ -94,7 +95,9 @@ static inline __device__ void atomicAdd(int64_t *address, int64_t val) {
   AtomicAddIntegerImpl<int64_t, sizeof(int64_t)>()(address, val);
 }
 
-#ifdef CUDA_HALF_TENSOR
+/* Newer CUDA toolkits have their own atomicAdd for half: in the host pass and for
+   architectures from 7.0. Ours is for the other cases. */
+#if defined(CUDA_HALF_TENSOR) && (CUDA_VERSION < 10000 || (defined(__CUDA_ARCH__) && (__CUDA_ARCH__ < 700)))
 static inline  __device__ void atomicAdd(half *address, half val) {
   unsigned int * address_as_ui =
     (unsigned int *) ((char *)address - ((size_t)address & 2));

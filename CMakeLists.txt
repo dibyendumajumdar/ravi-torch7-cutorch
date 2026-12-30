@@ -1,4 +1,11 @@
 CMAKE_MINIMUM_REQUIRED(VERSION 3.18 FATAL_ERROR)
+
+# nvcc writes wrong paths into its dependency files for includes given by a macro
+# (#include THC_GENERIC_FILE), and make then recompiles every .cu file on every run.
+# So let CMake work out the dependencies of the makefile generators itself.
+# This has to be set before the languages are enabled.
+SET(CMAKE_DEPENDS_USE_COMPILER FALSE)
+
 PROJECT(cutorch C CXX CUDA)
 
 # CUDA backend for Torch: needs the NVIDIA CUDA toolkit to build and an NVIDIA GPU to run.
