@@ -3726,6 +3726,59 @@ function test.gather()
    end
 end
 
+function test.take()
+   local longtype = 'torch.CudaLongTensor'
+   for _, typename in ipairs(typenames) do
+      local ctype = t2cpu[typename]
+      -- half has no take on the CPU to compare with
+      if ctype and torch.getmetatable(ctype).take then
+         -- small case with known values; 6 is the last element
+         local src = torch.FloatTensor{{10, 20, 30}, {40, 50, 60}}:type(ctype)
+         local index = torch.LongTensor{{1, 6}, {4, 2}, {3, 3}}
+         local expected = torch.FloatTensor{{10, 60}, {40, 20}, {30, 30}}:type(ctype)
+         local gsrc, gindex = src:type(typename), index:type(longtype)
+         local res = torch.take(gsrc, gindex)
+         tester:asserteq(res:type(), typename, 'wrong type from torch.take')
+         tester:assertTensorEq(res:type(ctype), expected, 0, 'error in torch.take: ' .. typename)
+         tester:assertTensorEq(gindex:long(), index, 0, 'torch.take changed the index')
+         tester:assertTensorEq(gsrc:take(gindex):type(ctype), expected, 0, 'error in take method: ' .. typename)
+         -- result given
+         local res2 = gsrc.new(2):fill(7)
+         torch.take(res2, gsrc, gindex)
+         tester:assertTensorEq(res2:type(ctype), expected, 0, 'error in torch.take - result given: ' .. typename)
+         -- non-contiguous source: elements are counted in row order of the view
+         local tindex = torch.LongTensor{1, 2, 3, 6}
+         tester:assertTensorEq(torch.take(gsrc:t(), tindex:type(longtype)):type(ctype),
+                               torch.take(src:t(), tindex), 0, 'error in torch.take - non-contiguous: ' .. typename)
+         -- non-contiguous index
+         local index2 = torch.LongTensor{{1, 5}, {6, 5}, {2, 5}}
+         tester:assertTensorEq(torch.take(gsrc, index2:type(longtype):select(2, 1)):type(ctype),
+                               torch.take(src, index2:select(2, 1)), 0,
+                               'error in torch.take - non-contiguous index: ' .. typename)
+         -- empty index
+         tester:asserteq(torch.take(gsrc, torch.CudaLongTensor()):nElement(), 0, 'torch.take with an empty index')
+         -- out of range: 1..nElement only, reported as a Lua error
+         for _, bad in ipairs{0, -1, 7} do
+            local badindex = torch.LongTensor{1, bad, 2}:type(longtype)
+            tester:assertError(function() torch.take(gsrc, badindex) end,
+                               'torch.take should fail for index ' .. bad)
+         end
+         -- larger random case against the CPU, with a permuted (non-contiguous) source
+         local m, n, o = torch.random(5, 10), torch.random(5, 10), torch.random(5, 10)
+         local big = torch.FloatTensor(m, n, o):random(0, 100):type(ctype)
+         local bindex = torch.LongTensor(torch.random(1, 20), torch.random(1, 20)):random(1, m * n * o)
+         bindex[1][1] = 1
+         bindex[bindex:size(1)][bindex:size(2)] = m * n * o
+         local gbig, gbindex = big:type(typename), bindex:type(longtype)
+         tester:assertTensorEq(torch.take(gbig, gbindex):type(ctype), torch.take(big, bindex), 0,
+                               'error in torch.take - random: ' .. typename)
+         tester:assertTensorEq(torch.take(gbig:permute(3, 1, 2), gbindex):type(ctype),
+                               torch.take(big:permute(3, 1, 2), bindex), 0,
+                               'error in torch.take - random, permuted: ' .. typename)
+      end
+   end
+end
+
 function test.scatter()
    local m, n, o = torch.random(10, 20), torch.random(10, 20), torch.random(10, 20)
    local elems_per_row = torch.random(10)

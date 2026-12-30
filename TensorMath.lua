@@ -848,6 +848,32 @@ for k, Tensor_ in pairs(handledTypenames) do
             {name=Tensor},
             {name='CudaByteTensor'}})
 
+
+-- take: the indexes count from 1 along the elements of the source in row order, as in torch.
+-- They are checked here, since an index out of range would otherwise stop the process with a
+-- failed assert on the device.
+interface:print((string.gsub([[
+static void THTENSOR_take1__(THCState *state, THTENSOR *r_, THTENSOR *src, THCudaLongTensor *index)
+{
+  ptrdiff_t n = THTENSOR_nElement(state, src);
+  if (THCudaLongTensor_nElement(state, index) > 0) {
+    int64_t lo = THCudaLongTensor_minall(state, index);
+    int64_t hi = THCudaLongTensor_maxall(state, index);
+    if (lo < 1 || hi > n)
+      THError("index %lld is out of range: the source has %lld elements",
+              (long long)(lo < 1 ? lo : hi), (long long)n);
+  }
+  THTENSOR_take(state, r_, src, index);
+}
+]], 'THTENSOR', 'TH' .. Tensor)))
+
+wrap("take",
+     cname("take1__"),
+     {{name=Tensor, default=true, returned=true},
+      {name=Tensor},
+      {name='CudaLongTensor'}})
+
+
     wrap("gather",
 	 cname("gather"),
 	 {{name=Tensor, default=true, returned=true, init=gatherInit},
@@ -1640,6 +1666,32 @@ wrap("maskedSelect",
      {{name=Tensor, returned=true, default=true},
       {name=Tensor},
       {name='CudaByteTensor'}})
+
+
+-- take: the indexes count from 1 along the elements of the source in row order, as in torch.
+-- They are checked here, since an index out of range would otherwise stop the process with a
+-- failed assert on the device.
+interface:print((string.gsub([[
+static void THTENSOR_take1__(THCState *state, THTENSOR *r_, THTENSOR *src, THCudaLongTensor *index)
+{
+  ptrdiff_t n = THTENSOR_nElement(state, src);
+  if (THCudaLongTensor_nElement(state, index) > 0) {
+    int64_t lo = THCudaLongTensor_minall(state, index);
+    int64_t hi = THCudaLongTensor_maxall(state, index);
+    if (lo < 1 || hi > n)
+      THError("index %lld is out of range: the source has %lld elements",
+              (long long)(lo < 1 ? lo : hi), (long long)n);
+  }
+  THTENSOR_take(state, r_, src, index);
+}
+]], 'THTENSOR', 'TH' .. Tensor)))
+
+wrap("take",
+     cname("take1__"),
+     {{name=Tensor, default=true, returned=true},
+      {name=Tensor},
+      {name='CudaLongTensor'}})
+
 
 wrap("gather",
      cname("gather"),

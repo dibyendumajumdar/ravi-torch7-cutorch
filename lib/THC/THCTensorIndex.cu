@@ -443,21 +443,25 @@ __device__ __forceinline__ IndexType indexToOffset(
     int64_t index,
     IndexType size)
 {
-  IndexType linearIndex = static_cast<IndexType>(index);
+  // The index counts from TH_INDEX_BASE: take the base off the index, before the strides are
+  // applied. (PyTorch v0.4.0 took it off the resulting offset, which is right only for a
+  // contiguous tensor, and its assert refused the last element when the base is 1.)
+  IndexType linearIndex = static_cast<IndexType>(index - TH_INDEX_BASE);
   assert(linearIndex < size && linearIndex >= -size);
   if (linearIndex < 0) {
     linearIndex += size;
   }
-  return IndexToOffset<T, IndexType, Dims>::get(linearIndex, info) - TH_INDEX_BASE;
+  return IndexToOffset<T, IndexType, Dims>::get(linearIndex, info);
 }
 
 struct WrapIndexOp {
   WrapIndexOp(int64_t size) : size(size) {}
 
   __device__ __forceinline__ void operator()(int64_t* out, int64_t* in) {
-    auto idx = *in;
+    // in and out count from TH_INDEX_BASE
+    auto idx = *in - TH_INDEX_BASE;
     assert(idx < size && idx >= -size);
-    *out = idx < 0 ? idx + size : idx;
+    *out = (idx < 0 ? idx + size : idx) + TH_INDEX_BASE;
   }
 
   int64_t size;
