@@ -873,6 +873,29 @@ wrap("take",
       {name=Tensor},
       {name='CudaLongTensor'}})
 
+-- put: the reverse of take, with the same 1-based indexes, checked here for the same reason.
+interface:print((string.gsub([[
+static void THTENSOR_put1__(THCState *state, THTENSOR *r_, THCudaLongTensor *index, THTENSOR *src, int accumulate)
+{
+  ptrdiff_t n = THTENSOR_nElement(state, r_);
+  if (THCudaLongTensor_nElement(state, index) > 0) {
+    int64_t lo = THCudaLongTensor_minall(state, index);
+    int64_t hi = THCudaLongTensor_maxall(state, index);
+    if (lo < 1 || hi > n)
+      THError("index %lld is out of range: the tensor has %lld elements",
+              (long long)(lo < 1 ? lo : hi), (long long)n);
+  }
+  THTENSOR_put(state, r_, index, src, accumulate);
+}
+]], 'THTENSOR', 'TH' .. Tensor)))
+
+wrap("put",
+     cname("put1__"),
+     {{name=Tensor, returned=true},
+      {name='CudaLongTensor'},
+      {name=Tensor},
+      {name="boolean", default=false}})
+
 
     wrap("gather",
 	 cname("gather"),
@@ -1691,6 +1714,29 @@ wrap("take",
      {{name=Tensor, default=true, returned=true},
       {name=Tensor},
       {name='CudaLongTensor'}})
+
+-- put: the reverse of take, with the same 1-based indexes, checked here for the same reason.
+interface:print((string.gsub([[
+static void THTENSOR_put1__(THCState *state, THTENSOR *r_, THCudaLongTensor *index, THTENSOR *src, int accumulate)
+{
+  ptrdiff_t n = THTENSOR_nElement(state, r_);
+  if (THCudaLongTensor_nElement(state, index) > 0) {
+    int64_t lo = THCudaLongTensor_minall(state, index);
+    int64_t hi = THCudaLongTensor_maxall(state, index);
+    if (lo < 1 || hi > n)
+      THError("index %lld is out of range: the tensor has %lld elements",
+              (long long)(lo < 1 ? lo : hi), (long long)n);
+  }
+  THTENSOR_put(state, r_, index, src, accumulate);
+}
+]], 'THTENSOR', 'TH' .. Tensor)))
+
+wrap("put",
+     cname("put1__"),
+     {{name=Tensor, returned=true},
+      {name='CudaLongTensor'},
+      {name=Tensor},
+      {name="boolean", default=false}})
 
 
 wrap("gather",

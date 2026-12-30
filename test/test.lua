@@ -3779,6 +3779,68 @@ function test.take()
    end
 end
 
+function test.put()
+   local longtype = 'torch.CudaLongTensor'
+   for _, typename in ipairs(typenames) do
+      local ctype = t2cpu[typename]
+      -- half has no put on the CPU to compare with
+      if ctype and torch.getmetatable(ctype).put then
+         local function fresh() return torch.FloatTensor{{10, 20, 30}, {40, 50, 60}}:type(ctype) end
+         local function vec(t) return torch.FloatTensor(t):type(ctype) end
+         -- small case with known values; 6 is the last element
+         local index = torch.LongTensor{{1, 6}, {4, 2}}
+         local src = torch.FloatTensor{{1, 2}, {3, 4}}:type(ctype)
+         local x = fresh():type(typename)
+         local gindex = index:type(longtype)
+         local res = x:put(gindex, src:type(typename))
+         tester:asserteq(res:type(), typename, 'wrong type from put')
+         tester:assertTensorEq(x:type(ctype), fresh():put(index, src), 0, 'error in put: ' .. typename)
+         tester:assertTensorEq(gindex:long(), index, 0, 'put changed the index')
+         -- accumulate adds, also for a repeated index
+         local z = fresh():type(typename)
+         z:put(torch.LongTensor{2, 2, 5}:type(longtype), vec{1, 2, 3}:type(typename), true)
+         tester:assertTensorEq(z:type(ctype), fresh():put(torch.LongTensor{2, 2, 5}, vec{1, 2, 3}, true), 0,
+                               'error in put with accumulate: ' .. typename)
+         -- non-contiguous destination: elements are counted in row order of the view
+         local w = fresh():type(typename)
+         w:t():put(torch.LongTensor{2, 6}:type(longtype), vec{7, 8}:type(typename))
+         local wc = fresh()
+         wc:t():put(torch.LongTensor{2, 6}, vec{7, 8})
+         tester:assertTensorEq(w:type(ctype), wc, 0, 'error in put - non-contiguous: ' .. typename)
+         -- empty index: nothing happens
+         local u = fresh():type(typename)
+         u:put(torch.CudaLongTensor(), u.new())
+         tester:assertTensorEq(u:type(ctype), fresh(), 0, 'put with an empty index')
+         -- out of range: 1..nElement only, reported as a Lua error
+         for _, bad in ipairs{0, -1, 7} do
+            local t = fresh():type(typename)
+            tester:assertError(function() t:put(torch.LongTensor{1, bad}:type(longtype), vec{1, 2}:type(typename)) end,
+                               'put should fail for index ' .. bad)
+         end
+         -- larger random case against the CPU, with a permuted (non-contiguous) destination.
+         -- Without accumulate the indexes are all different: which value wins for a repeated
+         -- index is not defined on the GPU.
+         local m, n, o = torch.random(5, 10), torch.random(5, 10), torch.random(5, 10)
+         local big = torch.FloatTensor(m, n, o):random(0, 100):type(ctype)
+         local count = torch.random(1, m * n * o)
+         local bindex = torch.randperm(m * n * o):narrow(1, 1, count):long()
+         local bsrc = torch.FloatTensor(count):random(0, 100):type(ctype)
+         local gbig = big:type(typename)
+         gbig:permute(3, 1, 2):put(bindex:type(longtype), bsrc:type(typename))
+         big:permute(3, 1, 2):put(bindex, bsrc)
+         tester:assertTensorEq(gbig:type(ctype), big, 0, 'error in put - random, permuted: ' .. typename)
+         -- accumulate with repeated indexes; small values so that a byte does not overflow
+         local acc = torch.FloatTensor(m, n):random(0, 10):type(ctype)
+         local aindex = torch.LongTensor(torch.random(1, 50)):random(1, m * n)
+         local asrc = torch.FloatTensor(aindex:size(1)):random(0, 2):type(ctype)
+         local gacc = acc:type(typename)
+         gacc:put(aindex:type(longtype), asrc:type(typename), true)
+         acc:put(aindex, asrc, true)
+         tester:assertTensorEq(gacc:type(ctype), acc, 0, 'error in put with accumulate - random: ' .. typename)
+      end
+   end
+end
+
 function test.scatter()
    local m, n, o = torch.random(10, 20), torch.random(10, 20), torch.random(10, 20)
    local elems_per_row = torch.random(10)
